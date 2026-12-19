@@ -668,7 +668,7 @@ function setUpTouch() {
     Object.assign(stick.style, { left: '', top: '', bottom: '' });
   });
 
-  // Tap anywhere on the right side to jump. Even the quickest tap counts.
+  // Tap anywhere on the right side to jump, or hold to charge up. Even the quickest tap counts.
   let letGo = 0;
   track(right, () => {
     clearTimeout(letGo);
@@ -701,8 +701,9 @@ const BRAKE = 14;            // how hard S slows you down
 const TURN_SPEED = 1.9;      // how quickly A and D turn you
 const GRAVITY = 14;          // how fast you fall
 const POP = 3.4;             // a tap of Space: a small pop
-const LIFT = 32;             // holding Space keeps pushing you up this hard...
-const LIFT_FROM = 0.1, LIFT_UNTIL = 0.3;  // ...between these times after take-off, in seconds
+const BIG_POP = 7.8;         // Space fully charged up: a big jump
+const TAP = 0.12;            // seconds you can hold Space before it starts charging
+const CHARGE_TIME = 0.6;     // seconds it takes to charge up all the way after that
 const RAIL_HOP = 4;          // a smaller hop from the little ramp in front of a rail
 const FLIP_SPEED = 9.5;      // how fast flips turn (one full flip takes a bit under a second)
 const SPIN_SPEED = 8;        // how fast spins turn (a full 360 takes about 0.9 seconds)
@@ -726,8 +727,9 @@ function makeRider() {
     backwards: false, look: 0,
     climb: 0,                // how fast you're going up (+) or down (-)
     jumpHeld: false,         // so holding Space only jumps once
-    lift: LIFT_UNTIL,        // seconds since a Space jump, while Space is still held
-    jumpWait: 0,             // remembers a Space press from just before landing
+    charge: 0,               // how charged up the next jump is (0 to 1)
+    spaceTime: 0,            // how long Space has been held
+    jumpWait: 0,             // remembers letting go of Space just before landing
     flip: 0,                 // how far you've flipped: + is forward, - is backward
     flipRate: 0,             // how fast the flip is turning right now
     flipWay: 0,              // 1 or -1 while a flip is turning, 0 when it isn't
@@ -778,17 +780,22 @@ function ease(value, target, rate, dt) {
 }
 
 function moveRider(rider, keys, dt) {
-  if (keys.Space && !rider.jumpHeld) rider.jumpWait = 0.12;
-  rider.jumpHeld = !!keys.Space;
+  // Holding Space charges up a jump, and letting go jumps. You can only charge on the snow
+  // or a rail, and flying off something loses the charge.
+  const grounded = rider.mode === 'snow' || rider.mode === 'rail';
   rider.jumpWait = Math.max(0, rider.jumpWait - dt);
+  if (keys.Space) {
+    if (!rider.jumpHeld && rider.towing === 1) letGoOfRope(rider);
+    rider.spaceTime = rider.jumpHeld ? rider.spaceTime + dt : 0;
+    if (grounded && !rider.towing && rider.spaceTime > TAP) rider.charge = Math.min(1, rider.charge + dt / CHARGE_TIME);
+  } else if (rider.jumpHeld && (grounded || rider.spaceTime < 0.2)) {
+    rider.jumpWait = 0.12;
+  }
+  if (rider.mode === 'crash' || rider.towing || (rider.mode === 'air' && rider.airTime > 0.25)) rider.charge = 0;
+  rider.jumpHeld = !!keys.Space;
 
   if (rider.mode !== 'air') Object.assign(rider, { ready: {}, grab: '', grabHeld: 0, bestGrab: '', bestGrabHeld: 0 });
   if (rider.mode === 'snow') rider.hopped = rider.offRail = false;
-  if (rider.mode !== 'air' || !keys.Space) rider.lift = LIFT_UNTIL;  // letting go ends the push
-  if (rider.lift < LIFT_UNTIL) {
-    rider.lift += dt;
-    if (rider.lift > LIFT_FROM) rider.climb += LIFT * dt;
-  }
   if (rider.mode === 'snow' || rider.mode === 'crash') rider.chain = 0;
   const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
   const grabRope = keys.KeyE && !rider.towHeld;
@@ -828,10 +835,7 @@ function rideTow(rider, dt) {
   const wrap = (turn) => turn - Math.round(turn / FULL_TURN) * FULL_TURN;
   const street = streetAngle(rider.z);
   rider.steer = rider.turn = ease(rider.turn, 0, 9, dt);
-  if (rider.jumpWait > 0) {
-    rider.jumpWait = 0;
-    if (rider.towing === 1) letGoOfRope(rider);
-  }
+  rider.jumpWait = 0;
   if (rider.towing === 1) {
     rider.heading += wrap(street + Math.PI - rider.heading) * (1 - Math.exp(-5 * dt));
     rider.speed = ease(rider.speed, TOW_SPEED, 1.6, dt);
@@ -887,9 +891,8 @@ function changeSpeed(rider, push, friction, dt) {
   rider.speed -= Math.sign(rider.speed) * Math.min(Math.abs(rider.speed), friction * dt);
 }
 
-// higher is whether holding Space makes this jump bigger.
-function jump(rider, pop = POP, higher = true) {
-  rider.lift = higher ? 0 : LIFT_UNTIL;
+function jump(rider, pop = POP + (BIG_POP - POP) * rider.charge) {
+  rider.charge = 0;
   rider.hopped = true;
   rider.mode = 'air';
   rider.rail = null;
@@ -908,9 +911,12 @@ function goingUpJump(rider) {
   const aheadX = rider.x + Math.sin(rider.heading) * way, aheadZ = rider.z - Math.cos(rider.heading) * way;
   return RAMPS.some((ramp) => {
     if (ramp.type === 'lead-in') return false;
-    const here = rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z));
+    const alongHere = alongOf(ramp, rider.x, rider.z);
+    const here = rampShape(ramp, alongHere, acrossOf(ramp, rider.x, rider.z));
     const along = alongOf(ramp, aheadX, aheadZ);
     if (here <= 0) return false;
+    // A tabletop dips right after its lip, so everything before the lip counts.
+    if (ramp.type === 'tabletop' && along > alongHere && alongHere < ramp.length * TABLE_LIP) return true;
     // Past the lip there's nothing left to climb, but it's still the jump's launch.
     return along > ramp.length || rampShape(ramp, along, acrossOf(ramp, aheadX, aheadZ)) > here;
   });
@@ -950,13 +956,14 @@ function rideSnow(rider, keys, dt) {
     rider.climb = Math.min(7, (ground - rider.y) / dt);
     rider.y = ground;
     if (rider.jumpWait > 0 && goingUpJump(rider)) {
-      rider.jumpWait = 0;  // the jump does the work, so Space doesn't add any height
+      rider.jumpWait = rider.charge = 0;  // the jump does the work, so Space doesn't add any height
     } else if (rider.jumpWait > 0) {
       // Hopping off a rail's little ramp is a normal hop, so you don't fly over the rail.
       const onLeadIn = RAMPS.some((ramp) => ramp.type === 'lead-in'
         && rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z)) > 0);
       if (onLeadIn) rider.climb = Math.min(rider.climb, slopeAlong(rider.x, rider.z, rider.heading) * rider.speed);
-      jump(rider, onLeadIn ? RAIL_HOP : POP, !onLeadIn);
+      if (onLeadIn) jump(rider, RAIL_HOP);
+      else jump(rider);
     }
   }
 }
@@ -1434,6 +1441,11 @@ function loosenUp(rider, dt) {
     bend = 0.22 + fast * 0.08 + steering * 0.45 + rider.skid * 0.4 + rider.press * 0.018;
     arms = 0.12 + steering * 0.45 + rider.skid * 0.55 - rider.press * 0.012 + wave(1.1) * 0.08;
     sway = -rider.turn * 0.75 + wave(0.8) * 0.14;
+  }
+  // Crouch down with the arms back while charging up a jump.
+  if (!inAir && rider.mode !== 'crash') {
+    bend += (1 - bend) * rider.charge * 0.9;
+    arms -= rider.charge * 0.7;
   }
   rider.flair = ease(rider.flair, rider.style, 5, dt);
   flow(rider, 'bend', bend + rider.squash * 0.6, 12, dt);
@@ -4097,6 +4109,8 @@ function start(THREE) {
     },
     closed() {
       dragging = null;
+      rider.jumpHeld = false;  // opening the menu while charging doesn't make him jump
+      rider.charge = 0;
       camera.clearViewOffset();
       resize();
       camera.position.copy(cameraWas);
