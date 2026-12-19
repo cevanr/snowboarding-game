@@ -702,12 +702,13 @@ const TURN_SPEED = 1.9;      // how quickly A and D turn you
 const GRAVITY = 14;          // how fast you fall
 const POP = 3.4;             // a tap of Space: a small pop
 const BIG_POP = 7.8;         // Space fully charged up: a big jump
-const TAP = 0.12;            // seconds you can hold Space before it starts charging
-const CHARGE_TIME = 0.6;     // seconds it takes to charge up all the way after that
+const TAP = 0.08;            // seconds you can hold Space before it starts charging
+const CHARGE_TIME = 0.3;     // seconds it takes to charge up all the way after that
 const RAIL_HOP = 4;          // a smaller hop from the little ramp in front of a rail
-const FLIP_SPEED = 9.5;      // how fast flips turn (one full flip takes a bit under a second)
+const FLIP_SPEED = 10.5;     // how fast flips turn (one full flip takes a bit under a second)
 const SPIN_SPEED = 8;        // how fast spins turn (a full 360 takes about 0.9 seconds)
 const GLIDE = 8;             // how quickly a flip comes to rest (smaller is softer)
+const EARLY = 0.25;          // a trick key pressed this soon before take-off still counts
 const TAP_TIME = 0.2;        // a press shorter than this does exactly one flip
 const SAFE_TILT = 0.9;       // how far from upright you can land without crashing
 const CRASH_TIME = 1.7;      // seconds before you're riding again
@@ -742,6 +743,7 @@ function makeRider() {
     bestGrab: '', bestGrabHeld: 0,  // the longest one in this jump, which is the one that counts
     frontReachGoal: 0, backReachGoal: 0, frontReachRate: 0, backReachRate: 0,
     frontReach: 0, backReach: 0,    // how far each hand has reached for the board (0 to 1)
+    held: {},                // how long each trick key has been held on the snow
     ready: {},               // which of WASD have been let go since take-off
     score: 0,
     finished: false,         // true once you've crossed the finish line
@@ -794,7 +796,15 @@ function moveRider(rider, keys, dt) {
   if (rider.mode === 'crash' || rider.towing || (rider.mode === 'air' && rider.airTime > 0.25)) rider.charge = 0;
   rider.jumpHeld = !!keys.Space;
 
-  if (rider.mode !== 'air') Object.assign(rider, { ready: {}, grab: '', grabHeld: 0, bestGrab: '', bestGrabHeld: 0 });
+  if (rider.mode !== 'air') {
+    const ready = {}, held = {};
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) {
+      held[code] = keys[code] ? (rider.held[code] || 0) + dt : 0;
+      ready[code] = held[code] < EARLY;
+    }
+    Object.assign(rider, { ready, held });
+  }
+  if (rider.mode !== 'air') Object.assign(rider, { grab: '', grabHeld: 0, bestGrab: '', bestGrabHeld: 0 });
   if (rider.mode === 'snow') rider.hopped = rider.offRail = false;
   if (rider.mode === 'snow' || rider.mode === 'crash') rider.chain = 0;
   const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
@@ -973,8 +983,9 @@ const FULL_TURN = Math.PI * 2;
 // How far you are from upright, from -half a turn to +half a turn.
 const tiltFromUpright = (rider) => rider.flip - Math.round(rider.flip / FULL_TURN) * FULL_TURN;
 
-// In the air, WASD does tricks. A key you were already holding on the snow
-// doesn't count until you let go, so speeding up with W won't flip you by accident.
+// In the air, WASD does tricks. A key you were already holding on the snow doesn't count
+// until you let go, so speeding up with W won't flip you by accident. If you only just
+// pressed it, you meant to do a trick, so that does count.
 function airKey(rider, keys, code) {
   if (!keys[code]) rider.ready[code] = true;
   return !!keys[code] && !!rider.ready[code];
@@ -1035,8 +1046,8 @@ function turnFlip(rider, keys, dt) {
   if (holding) rider.flipHeld += dt;
   // Speed up smoothly. Near the end of a single flip, it glides to a stop.
   const left = (rider.flipGoal - rider.flip) * rider.flipWay;
-  rider.flipPush = ease(rider.flipPush, rider.flipWay * FLIP_SPEED, 24, dt);
-  rider.flipRate = ease(rider.flipRate, rider.flipPush, 18, dt);
+  rider.flipPush = ease(rider.flipPush, rider.flipWay * FLIP_SPEED, 40, dt);
+  rider.flipRate = ease(rider.flipRate, rider.flipPush, 30, dt);
   rider.flip += rider.flipRate * dt;
 
   const reachedGoal = (rider.flip - rider.flipGoal) * rider.flipWay >= 0;
