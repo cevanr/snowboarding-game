@@ -500,6 +500,8 @@ function makeRider() {
     bend: 0, bendRate: 0,    // how bent the knees are (0 to 1)
     arms: 0, armsRate: 0,    // how high the arms are: + is up, - is down
     sway: 0, swayRate: 0,    // the shoulders tipping towards the nose (-) or tail (+)
+    bendGoal: 0, armsGoal: 0, swayGoal: 0,  // where each one is heading
+    press: 0, lastClimb: 0,  // how hard the snow is pushing up, like on the curve of a jump
     aloft: 0, airTime: 0, wobble: 0, style: 0.4,  // style is a little different on every jump
     twist: 0, twistRate: 0,  // how far the shoulders turn ahead of the board in a spin
   };
@@ -1009,8 +1011,8 @@ function stayBesideRails(rider, beforeX, beforeZ, dt) {
   }
 }
 
-// Keeps the body loose. The knees, arms and shoulders are on springs, so they swing a
-// little too far and settle, instead of holding one pose.
+// Keeps the body loose. The knees, arms and shoulders move because of what's happening, and
+// they have some weight, so they flow from one position to the next without shaking.
 function loosenUp(rider, dt) {
   const inAir = rider.mode === 'air', steering = Math.abs(rider.turn);
   if (inAir && rider.airTime === 0) rider.style = ((rider.style + 1.618) % 2) - 1;
@@ -1018,6 +1020,10 @@ function loosenUp(rider, dt) {
   rider.aloft = ease(rider.aloft, inAir ? 1 : 0, inAir ? 9 : 16, dt);
   rider.wobble += dt;
   const wave = (speed) => Math.sin(rider.wobble * speed);
+
+  const push = rider.mode === 'snow' && !inAir ? (rider.climb - rider.lastClimb) / dt : 0;
+  rider.press = ease(rider.press, Math.max(-12, Math.min(25, push)), 7, dt);
+  rider.lastClimb = rider.climb;
 
   let bend = 0, arms = 0, sway = 0;
   if (inAir) {
@@ -1028,31 +1034,34 @@ function loosenUp(rider, dt) {
     const flipping = Math.min(1, Math.abs(rider.flipRate) / FLIP_SPEED);
     const floating = 0.75 + rider.style * 0.2;
     bend = rider.airTime < 0.12 ? 0 : landingSoon ? 0.12 : floating + (1 - floating) * flipping;
-    arms = Math.max(-0.35, Math.min(0.9, falling / 9)) * (1 - flipping) - flipping * 0.4 + wave(6.5) * 0.18;
-    sway = rider.style * 0.9 * (1 - flipping) + wave(4.5) * 0.35;
+    arms = Math.max(-0.35, Math.min(0.9, falling / 9)) * (1 - flipping) - flipping * 0.4;
+    sway = rider.style * 0.9 * (1 - flipping);
   } else if (rider.mode === 'rail') {
-    // Stay low and balance.
-    bend = 0.5 + wave(3.7) * 0.08;
-    arms = 0.5 + wave(6.1) * 0.25;
-    sway = wave(5) * 0.45 + wave(8.3) * 0.25;
+    // Stay low and balance with slow, wide arms.
+    bend = 0.5;
+    arms = 0.55 + wave(2.3) * 0.2;
+    sway = wave(1.9) * 0.5;
   } else if (rider.mode === 'crash') {
     bend = 0.4;
-    arms = 0.9 + wave(11) * 0.4;
-    sway = wave(9) * 0.6;
+    arms = 0.9;
+    sway = wave(4) * 0.5;
   } else {
-    // Ride the bumps, and sink into turns and stops.
+    // Sink into turns, stops and the curve of a jump, and lean the way you're turning.
     const fast = Math.min(1, Math.abs(rider.speed) / 20);
-    bend = 0.24 + steering * 0.5 + rider.skid * 0.45 + (wave(5.2) * 0.12 + wave(8.7) * 0.07) * fast;
-    arms = 0.1 + steering * 0.5 + rider.skid * 0.6 + wave(3.4) * 0.2 + wave(5.9) * 0.14 * fast;
-    sway = wave(2.6) * 0.35 + wave(4.4) * 0.2 * fast - rider.turn * 0.6;
+    bend = 0.22 + fast * 0.08 + steering * 0.45 + rider.skid * 0.4 + rider.press * 0.018;
+    arms = 0.12 + steering * 0.45 + rider.skid * 0.55 - rider.press * 0.012 + wave(1.1) * 0.08;
+    sway = -rider.turn * 0.75 + wave(0.8) * 0.14;
   }
-  const spring = (name, target, stiffness, drag) => {
-    rider[`${name}Rate`] += ((target - rider[name]) * stiffness - rider[`${name}Rate`] * drag) * dt;
-    rider[name] += rider[`${name}Rate`] * dt;
+  // Ease towards the goal first, then settle there without overshooting.
+  const flow = (name, goal, weight) => {
+    const goalName = `${name}Goal`, rateName = `${name}Rate`;
+    rider[goalName] = ease(rider[goalName], goal, weight * 1.4, dt);
+    rider[rateName] = settle(rider[name], rider[rateName], rider[goalName], weight, dt);
+    rider[name] += rider[rateName] * dt;
   };
-  spring('bend', bend + rider.squash * 0.9, 170, 14);
-  spring('arms', arms, 75, 6);
-  spring('sway', sway, 60, 6);
+  flow('bend', bend + rider.squash * 0.6, 12);
+  flow('arms', arms, 7.5);
+  flow('sway', sway, 6.5);
 }
 
 // None of this changes where you go, only how the rider looks.
