@@ -1521,6 +1521,174 @@ function addSpray(THREE, scene) {
   };
 }
 
+// ---------- Snow that moves ----------
+// The top of the snow is a grid of small squares, and each one remembers how much snow was
+// dug out of it (-) or piled on it (+), in metres. The board pushes snow from square to
+// square, so none is lost, and piles that get too steep slide down.
+const SQUARE = 0.1, PATCH = 32;       // square size in metres, and how many are in a patch
+const DEEPEST = 0.25;                 // the most that can be dug out or piled up
+const STEEPEST = 0.065;               // piles slide once neighbours differ by more than this
+const trackUniforms = { trackMap: { value: null }, trackSpot: { value: null }, trackSize: { value: 1 }, trackReach: { value: 1 } };
+
+// Lets a snow material show the dug-out grid, by tipping the light on it and shading the dips.
+function showTracksOn(shader) {
+  Object.assign(shader.uniforms, trackUniforms);
+  shader.vertexShader = `varying vec2 vTrackSpot;\n${shader.vertexShader}`
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTrackSpot = (modelMatrix * vec4(position, 1.0)).xz;');
+  shader.fragmentShader = `
+    uniform sampler2D trackMap;
+    uniform vec2 trackSpot;
+    uniform float trackSize, trackReach;
+    varying vec2 vTrackSpot;
+    float trackAt(vec2 spot) { return (texture2D(trackMap, spot / trackSize).r * 255.0 - 128.0) / 127.0 * ${DEEPEST.toFixed(2)}; }
+    ${shader.fragmentShader}`
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      float trackSeen = smoothstep(trackReach, trackReach * 0.85, distance(vTrackSpot, trackSpot));
+      if (trackSeen > 0.0) {
+        const float S = ${SQUARE.toFixed(2)};
+        float dug = trackAt(vTrackSpot);
+        vec2 steep = vec2(
+          trackAt(vTrackSpot + vec2(S, 0.0)) - trackAt(vTrackSpot - vec2(S, 0.0)),
+          trackAt(vTrackSpot + vec2(0.0, S)) - trackAt(vTrackSpot - vec2(0.0, S))) / (2.0 * S);
+        normal = normalize(normal - (viewMatrix * vec4(steep.x, 0.0, steep.y, 0.0)).xyz * 1.5 * trackSeen);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.77, 0.9), clamp(-dug * 7.0, 0.0, 1.0) * trackSeen);
+        diffuseColor.rgb *= 1.0 + clamp(dug * 1.5, 0.0, 0.12) * trackSeen;
+      }`);
+}
+
+function makeTracks(THREE) {
+  const PATCHES = usingTouch() ? 12 : 20;    // how many patches fit across the part you can see
+  const WIDE = PATCHES * PATCH;
+  const heights = new Float32Array(WIDE * WIDE), pixels = new Uint8Array(WIDE * WIDE).fill(128);
+  const texture = new THREE.DataTexture(pixels, WIDE, WIDE, THREE.RedFormat);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  trackUniforms.trackMap.value = texture;
+  trackUniforms.trackSpot.value = new THREE.Vector2();
+  trackUniforms.trackSize.value = WIDE * SQUARE;
+  trackUniforms.trackReach.value = (PATCHES / 2 - 1) * PATCH * SQUARE;
+
+  const wrap = (value, size) => ((value % size) + size) % size;
+  const indexOf = (column, row) => wrap(row, WIDE) * WIDE + wrap(column, WIDE);
+  const set = (i, height) => {
+    heights[i] = Math.max(-DEEPEST, Math.min(DEEPEST, height));
+    pixels[i] = Math.round(128 + heights[i] / DEEPEST * 127);
+  };
+
+  // Only the snow near you is in the grid. The rest is saved, so your tracks are still there
+  // when you come back.
+  const saved = new Map(), slots = Array(PATCHES * PATCHES).fill(null);
+  function loadAround(x, z) {
+    const middleX = Math.floor(x / SQUARE / PATCH), middleZ = Math.floor(z / SQUARE / PATCH);
+    for (let pz = middleZ - PATCHES / 2; pz < middleZ + PATCHES / 2; pz++) {
+      for (let px = middleX - PATCHES / 2; px < middleX + PATCHES / 2; px++) {
+        const slot = wrap(pz, PATCHES) * PATCHES + wrap(px, PATCHES), name = `${px},${pz}`;
+        if (slots[slot] === name) continue;
+        const old = slots[slot], coming = saved.get(name);
+        const keep = new Float32Array(PATCH * PATCH);
+        let touched = false;
+        for (let j = 0; j < PATCH * PATCH; j++) {
+          const i = indexOf(px * PATCH + j % PATCH, pz * PATCH + Math.floor(j / PATCH));
+          keep[j] = heights[i];
+          if (Math.abs(heights[i]) > 0.002) touched = true;
+          set(i, coming ? coming[j] : 0);
+        }
+        if (old && touched) saved.set(old, keep);
+        else if (old) saved.delete(old);
+        slots[slot] = name;
+        texture.needsUpdate = true;
+      }
+    }
+  }
+
+  // Presses a board shape into the snow and pushes what was there out to one side.
+  // side is -1 (left), 1 (right) or 0 (both). edge presses that side of the board in deeper.
+  function press(x, z, yaw, halfLong, halfWide, depth, side, edge) {
+    const sin = Math.sin(yaw), cos = Math.cos(yaw), reach = halfLong + halfWide;
+    let moved = 0;
+    for (let row = Math.floor((z - reach) / SQUARE); row <= (z + reach) / SQUARE; row++) {
+      for (let column = Math.floor((x - reach) / SQUARE); column <= (x + reach) / SQUARE; column++) {
+        const dx = (column + 0.5) * SQUARE - x, dz = (row + 0.5) * SQUARE - z;
+        const along = dx * sin - dz * cos, across = dx * cos + dz * sin;
+        if (Math.abs(along) > halfLong || Math.abs(across) > halfWide) continue;
+        const i = indexOf(column, row);
+        const bottom = -depth * (1 + edge * across / halfWide * 0.7);
+        if (heights[i] <= bottom) continue;
+        moved += heights[i] - bottom;
+        set(i, bottom);
+      }
+    }
+    // Drop it in small heaps. The more there is, the further out it spreads.
+    const heap = Math.max(0.02, moved / 60);
+    for (let n = 0; n < 400 && moved > 0.0001; n++) {
+      const along = (Math.random() * 2 - 1) * halfLong;
+      const across = (side || (n % 2 ? 1 : -1)) * (halfWide + SQUARE * 0.5 + Math.random() ** 2 * (0.35 + n * 0.008));
+      const i = indexOf(Math.floor((x + sin * along + cos * across) / SQUARE), Math.floor((z - cos * along + sin * across) / SQUARE));
+      const fits = Math.min(heap, moved, Math.max(0, DEEPEST * 0.7 - heights[i]));
+      set(i, heights[i] + fits);
+      moved -= fits;
+    }
+  }
+
+  // Lets steep piles slide down into the squares next to them.
+  function slide(x, z) {
+    const middleX = Math.floor(x / SQUARE), middleZ = Math.floor(z / SQUARE), far = 30;
+    for (let row = middleZ - far; row < middleZ + far; row++) {
+      for (let column = middleX - far; column < middleX + far; column++) {
+        const i = indexOf(column, row);
+        for (const next of [indexOf(column + 1, row), indexOf(column, row + 1)]) {
+          const steep = heights[i] - heights[next];
+          if (Math.abs(steep) <= STEEPEST) continue;
+          const falls = (steep - Math.sign(steep) * STEEPEST) * 0.3;
+          set(i, heights[i] - falls);
+          set(next, heights[next] + falls);
+        }
+      }
+    }
+  }
+
+  let last = null, lastMode = 'snow', fillRow = 0;
+  return function moveSnow(rider, snowing, dt) {
+    loadAround(rider.x, rider.z);
+    trackUniforms.trackSpot.value.set(rider.x, rider.z);
+    const { x, z, mode } = rider, landed = mode === 'snow' && lastMode === 'air';
+    const onGround = mode === 'snow' || (mode === 'crash' && rider.y < groundHeight(x, z) + 0.3);
+
+    if (onGround) {
+      const far = last ? Math.hypot(x - last.x, z - last.z) : 0;
+      const steps = far > 4 ? 0 : Math.ceil(far / 0.12);  // a big jump means you restarted
+      const way = Math.sign(rider.speed) || 1, yaw = rider.heading + rider.spin + rider.skid * 1.2;
+      const turning = Math.min(1, Math.abs(rider.turn)), inside = Math.sign(rider.turn) * way;
+      for (let n = 1; n <= steps; n++) {
+        const stepX = last.x + (x - last.x) * n / steps, stepZ = last.z + (z - last.z) * n / steps;
+        if (mode === 'crash') {
+          press(stepX, stepZ, yaw, 0.6, 0.4, 0.1, 0, 0);
+        } else if (rider.skid > 0.3) {
+          press(stepX, stepZ, yaw, 0.85, 0.16, 0.05 + rider.skid * 0.06, -way, 0);  // ploughs snow ahead
+        } else {
+          press(stepX, stepZ, yaw, 0.8, 0.16, 0.035 + turning * 0.06, turning > 0.15 ? -inside : 0, inside * turning);
+        }
+      }
+      if (landed) press(x, z, yaw, 0.95, 0.3, 0.05 + rider.squash * 0.14, 0, 0);
+      if (steps || landed) {
+        slide(x, z);
+        texture.needsUpdate = true;
+      }
+    }
+    last = onGround ? { x, z } : null;
+    lastMode = mode;
+
+    // Falling snow slowly fills everything in, a few rows at a time.
+    if (snowing > 0.05) {
+      for (let n = Math.ceil(dt * 480); n > 0; n--, fillRow = (fillRow + 1) % WIDE) {
+        for (let i = fillRow * WIDE; i < (fillRow + 1) * WIDE; i++) if (heights[i]) set(i, heights[i] * (1 - snowing * 0.14));
+      }
+      texture.needsUpdate = true;
+    }
+  };
+}
+
 // Blends the weather and the time of day together.
 function makeWeather(THREE, { scene, sky, sunlight, skylight }) {
   const showSnowfall = addSnowfall(THREE, scene);
@@ -1594,7 +1762,9 @@ function makeWeather(THREE, { scene, sky, sunlight, skylight }) {
     nearLight.position.set(rider.x, rider.y + 6, rider.z + 2);
 
     const gust = 0.75 + 0.25 * Math.sin(time * 0.9) + 0.2 * Math.sin(time * 2.3);
-    showSnowfall(from(weather, (kind) => kind.snow), from(weather, (kind) => kind.wind) * gust, dt, pixels, 0.45 + 0.55 * brightness);
+    const snowing = from(weather, (kind) => kind.snow);
+    showSnowfall(snowing, from(weather, (kind) => kind.wind) * gust, dt, pixels, 0.45 + 0.55 * brightness);
+    return snowing;
   };
 }
 
@@ -1722,6 +1892,7 @@ function addSky(THREE, scene) {
 // The snow ramps, handrails with stairs, ledges and rails.
 function addCourse(THREE, scene) {
   const snow = new THREE.MeshLambertMaterial({ color: '#eef4fa', side: THREE.DoubleSide });
+  snow.onBeforeCompile = (shader) => showTracksOn(shader);  // the ramps get tracks too
   const solid = (color, roughness = 0.7, metalness = 0) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const lipPaint = solid('#c4472f'), steel = solid('#59616c', 0.35, 0.3), red = solid('#b23a55', 0.35, 0.25);
@@ -1982,6 +2153,7 @@ function addSnow(THREE, scene) {
   }));
   // Adds warm pools of lamp light to the snow, which costs much less than real lights.
   snow.material.onBeforeCompile = (shader) => {
+    showTracksOn(shader);
     shader.uniforms.lampPower = lampPower;
     shader.vertexShader = `attribute float lampLight;\nvarying float vLampLight;\n${shader.vertexShader}`
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLampLight = lampLight;');
@@ -2538,6 +2710,7 @@ function start(THREE) {
   const rider = makeRider();
   const showRider = addRider(THREE, scene);
   const showSpray = addSpray(THREE, scene);
+  const moveSnow = makeTracks(THREE);
   const { showTricks, clearTricks } = makeTrickLabels();
 
   // The camera floats behind the rider and catches up smoothly.
@@ -2610,7 +2783,8 @@ function start(THREE) {
     followRider(view, dt);
     moveSunlight(view);
     showTricks(rider);
-    showWeather(dt, renderer.domElement.height, view);
+    const snowing = showWeather(dt, renderer.domElement.height, view);
+    moveSnow(view, snowing, dt);
     showSpray(view, dt, renderer.domElement.height, 0.5 + 0.5 * Math.min(1, skylight.intensity / 1.9));
 
     sky.position.copy(camera.position);  // the sky always stays far away
