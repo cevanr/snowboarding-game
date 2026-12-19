@@ -125,22 +125,38 @@
   .in-menu canvas { cursor: grab; touch-action: none; }
   #menu h1 { margin: 0; color: #d4262c; font: 40px/1 'Painted', 'Marker Felt', cursive; }
   #menu p { margin: 0; }
-  #parts { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: 10px; padding: 4px; }
-  #parts .part { display: flex; align-items: center; gap: 8px; }
-  #parts .name { flex: 0 0 76px; }
-  #parts .colours { flex: 1; display: grid; grid-template-columns: repeat(8, minmax(0, 30px)); gap: 7px; }
+  #parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   #parts button {
-    width: 100%; aspect-ratio: 1; box-sizing: border-box; padding: 0; border-radius: 50%; cursor: pointer; background: var(--colour);
-    border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(23, 48, 95, 0.4);
+    padding: 7px 2px; border: 0; border-radius: 10px; cursor: pointer; background: #dbe5f4; color: #17305f;
+    font: 600 14px system-ui, sans-serif;
   }
-  #parts button[aria-pressed="true"] { box-shadow: 0 0 0 3px #17305f; }
+  #parts button[aria-pressed="true"] { background: #17305f; color: #fff; }
+  #editor { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; padding: 4px; }
+  #editor h2 { margin: 8px 0 7px; font: 600 15px system-ui, sans-serif; }
+  #editor h2:first-child { margin-top: 0; }
+  #editor .colours { display: grid; grid-template-columns: repeat(8, minmax(0, 34px)); gap: 8px; }
+  #editor .colours > * {
+    width: 100%; aspect-ratio: 1; height: auto; box-sizing: border-box; padding: 0; border-radius: 50%; cursor: pointer;
+    background: var(--colour); border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(23, 48, 95, 0.4); appearance: none;
+  }
+  #editor .colours > .chosen { box-shadow: 0 0 0 3px #17305f; }
+  #editor .colours > input { background: conic-gradient(#e33, #ec3, #3b4, #2bd, #34d, #c3c, #e33); }
+  #editor input::-webkit-color-swatch-wrapper { padding: 25%; }
+  #editor input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+  #editor .designs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  #editor .designs button {
+    min-width: 0; padding: 0 0 3px; overflow: hidden; border: 0; border-radius: 9px; cursor: pointer;
+    background: #fff; color: #17305f; box-shadow: 0 0 0 1px rgba(23, 48, 95, 0.4); font: 600 12px system-ui, sans-serif;
+  }
+  #editor .designs canvas { display: block; width: 100%; margin-bottom: 3px; cursor: pointer; }
+  #editor .designs .chosen { box-shadow: 0 0 0 3px #17305f; }
   #menu .row { display: flex; gap: 10px; }
   #menu .row button {
     flex: 1; padding: 9px 6px; border: 0; border-radius: 12px; cursor: pointer; background: #dbe5f4; color: #17305f;
     font: 18px 'Painted', 'Marker Felt', cursive;
   }
   #menu .row .main { background: #1f55c4; color: #fff; }
-  #menu button:focus-visible { outline: 3px solid #d65a00; outline-offset: 2px; }
+  #menu :is(button, input):focus-visible { outline: 3px solid #d65a00; outline-offset: 2px; }
   @media (max-height: 500px) {
     #menu { padding-top: 10px; padding-bottom: 10px; gap: 6px; }
     #menu h1 { font-size: 26px; }
@@ -172,6 +188,7 @@
   <h1 id="menu-title"></h1>
   <p id="menu-score"></p>
   <div id="parts"></div>
+  <div id="editor"></div>
   <div class="row"><button id="surprise">Surprise me</button><button id="original">Original look</button></div>
   <div class="row"><button id="keep-riding" class="main">Keep riding</button><button id="start-again">Start again</button></div>
 </div>
@@ -1214,18 +1231,49 @@ function updateLooks(rider, keys, dt) {
 }
 
 // ---------- The outfit ----------
-// Everything you can change in the menu, and its colours. The first colour is the original.
+// Everything you can change in the menu. The first colour and design are the original ones.
+// second is the colour that the design is painted in.
 const OUTFIT = {
-  jacket:  { name: 'Jacket',  colours: { Teal: '#1c8585', Red: '#b8292f', Orange: '#d9702a', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8', Purple: '#6a3d96', Black: '#26282f' } },
-  stripe:  { name: 'Stripe',  colours: { Cream: '#f0e6d2', White: '#ffffff', Red: '#b8292f', Orange: '#d9702a', Yellow: '#e0b936', Green: '#3f7a45', Blue: '#2a55a8', Black: '#26282f' } },
-  pants:   { name: 'Pants',   colours: { Tan: '#b3966a', Brown: '#6b4a35', Grey: '#7d838c', Black: '#2b2d34', Navy: '#26365c', Green: '#59683f', Red: '#96292d', White: '#e4e7ea' } },
-  beanie:  { name: 'Beanie',  colours: { Orange: '#d95f2a', Red: '#b8292f', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8', Pink: '#d4608f', White: '#e9ebee', Black: '#26282f' } },
+  jacket: {
+    name: 'Jacket', second: { key: 'stripe', original: '#f0e6d2' },
+    colours: { Teal: '#1c8585', Red: '#b8292f', Orange: '#d9702a', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8', Purple: '#6a3d96', Black: '#26282f' },
+    designs: { stripe: 'Stripe', plain: 'Plain', half: 'Two-tone', sleeves: 'Sleeves', mountains: 'Peaks', hoops: 'Hoops', plaid: 'Plaid', checks: 'Checks', camo: 'Camo', splatter: 'Splatter' },
+  },
+  pants: {
+    name: 'Pants', second: { key: 'pantsSecond', original: '#f0e6d2' },
+    colours: { Tan: '#b3966a', Brown: '#6b4a35', Grey: '#7d838c', Black: '#2b2d34', Navy: '#26365c', Green: '#59683f', Red: '#96292d', White: '#e4e7ea' },
+    designs: { plain: 'Plain', sides: 'Side stripe', plaid: 'Plaid', checks: 'Checks', camo: 'Camo', splatter: 'Splatter' },
+  },
+  beanie: {
+    name: 'Beanie', second: { key: 'beanieSecond', original: '#f0e6d2' },
+    colours: { Orange: '#d95f2a', Red: '#b8292f', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8', Pink: '#d4608f', White: '#e9ebee', Black: '#26282f' },
+    designs: { plain: 'Plain', fold: 'Two-tone', bobble: 'Pom-pom', hoops: 'Hoops', zigzag: 'Zigzag', spots: 'Spots' },
+  },
   goggles: { name: 'Goggles', colours: { Purple: '#6b4fd0', Blue: '#2f7fd6', Green: '#2f9e62', Gold: '#d99a22', Red: '#c93a34', Pink: '#d6559c', Silver: '#aab4bf', Black: '#1b1d22' } },
-  gloves:  { name: 'Gloves & scarf', colours: { Black: '#22242b', Grey: '#7d838c', White: '#e4e7ea', Brown: '#6b4a35', Red: '#b8292f', Orange: '#d9702a', Blue: '#2a55a8', Green: '#3f7a45' } },
-  boots:   { name: 'Boots',   colours: { Brown: '#3a2a22', Black: '#1f2126', Grey: '#7d838c', White: '#e4e7ea', Tan: '#a67c4d', Red: '#96292d', Blue: '#2a4a8c', Green: '#4b5c3a' } },
-  board:   { name: 'Board',   colours: { Gold: '#d9a935', Red: '#c4302f', Orange: '#dc6a24', Green: '#3c8f56', Blue: '#2b68c4', Purple: '#7442a8', White: '#e9ebee', Black: '#25272e' } },
+  gloves: { name: 'Gloves', colours: { Black: '#22242b', Grey: '#7d838c', White: '#e4e7ea', Brown: '#6b4a35', Red: '#b8292f', Orange: '#d9702a', Blue: '#2a55a8', Green: '#3f7a45' } },
+  boots: { name: 'Boots', colours: { Brown: '#3a2a22', Black: '#1f2126', Grey: '#7d838c', White: '#e4e7ea', Tan: '#a67c4d', Red: '#96292d', Blue: '#2a4a8c', Green: '#4b5c3a' } },
+  board: {
+    name: 'Board', second: { key: 'boardSecond', original: '#25272e' },
+    colours: { Gold: '#d9a935', Red: '#c4302f', Orange: '#dc6a24', Green: '#3c8f56', Blue: '#2b68c4', Purple: '#7442a8', White: '#e9ebee', Black: '#25272e' },
+    designs: { plain: 'Plain', racing: 'Racing', split: 'Split', bolt: 'Lightning', mountains: 'Peaks', stars: 'Stars', checks: 'Checks', zigzag: 'Zigzag', camo: 'Camo', splatter: 'Splatter' },
+  },
 };
-const originalOutfit = () => Object.fromEntries(Object.entries(OUTFIT).map(([part, { colours }]) => [part, Object.values(colours)[0]]));
+// Every part can have these colours too.
+const MORE_COLOURS = {
+  Cream: '#f0e6d2', Sand: '#d8c3a0', Coral: '#f0806a', 'Hot pink': '#ff5fa2', Magenta: '#c22a86',
+  Lavender: '#b39ae0', 'Sky blue': '#7cc3ea', Turquoise: '#1fb5b0', Mint: '#8fd6b5', Lime: '#8fc93a',
+  'Neon yellow': '#e4f03a', Olive: '#6d6f35', 'Dark green': '#1f4a35', Midnight: '#18244a', Maroon: '#5e1f2d',
+};
+function originalOutfit() {
+  const outfit = {};
+  for (const [part, { colours, designs, second }] of Object.entries(OUTFIT)) {
+    outfit[part] = Object.values(colours)[0];
+    if (!designs) continue;
+    outfit[`${part}Design`] = Object.keys(designs)[0];
+    outfit[second.key] = second.original;
+  }
+  return outfit;
+}
 
 // Your outfit is kept in this browser, like the best score.
 const OUTFIT_KEY = 'snowboarding-outfit';
@@ -1233,7 +1281,11 @@ function loadOutfit() {
   const outfit = originalOutfit();
   try {
     const saved = JSON.parse(localStorage.getItem(OUTFIT_KEY)) || {};
-    for (const part in OUTFIT) if (Object.values(OUTFIT[part].colours).includes(saved[part])) outfit[part] = saved[part];
+    for (const key in outfit) {
+      const designs = key.endsWith('Design') && OUTFIT[key.slice(0, -6)].designs;
+      const fine = designs ? Object.hasOwn(designs, saved[key]) : /^#[0-9a-f]{6}$/.test(saved[key]);
+      if (fine) outfit[key] = saved[key];
+    }
   } catch (error) { /* nothing saved, or saving is turned off */ }
   return outfit;
 }
@@ -1243,13 +1295,178 @@ function saveOutfit(outfit) {
   } catch (error) { /* saving is turned off */ }
 }
 
+// Paints a design onto a flat picture, which then gets wrapped around the clothes.
+// wide and high are the real size in metres, so patterns are the same size everywhere.
+// where is the thing being painted: coat, sleeve, leg, hat, board, or icon for the menu.
+const DESIGNS = {
+  plain() {},
+  stripe(c, wide, high, where) {  // on the jacket itself, the stripe is a separate band
+    if (where === 'icon') c.fillRect(0, high * 0.35, wide, high * 0.3);
+  },
+  half(c, wide, high, where) {
+    if (where !== 'sleeve') c.fillRect(0, high * 0.5, wide, high);
+  },
+  sleeves(c, wide, high, where) {
+    if (where === 'sleeve') c.fillRect(0, 0, wide, high);
+    if (where !== 'icon') return;
+    c.fillRect(0, 0, wide * 0.25, high);
+    c.fillRect(wide * 0.75, 0, wide, high);
+  },
+  fold(c, wide, high, where) {  // the fold of the beanie is painted separately
+    if (where === 'icon') c.fillRect(0, high * 0.65, wide, high);
+  },
+  bobble(c, wide, high, where) {
+    if (where !== 'icon') return;
+    c.arc(wide / 2, high * 0.5, high * 0.3, 0, 7);
+    c.fill();
+  },
+  hoops(c, wide, high, where) {
+    const step = where === 'hat' ? 0.09 : 0.14;
+    for (let y = step * 0.5; y < high; y += step) c.fillRect(0, y, wide, step / 2);
+  },
+  sides(c, wide, high, where) {  // down the outside and inside of each leg
+    if (where === 'icon') c.fillRect(wide * 0.42, 0, wide * 0.16, high);
+    else for (const x of [0, 0.5, 1]) c.fillRect(wide * x - 0.035, 0, 0.07, high);
+  },
+  racing(c, wide, high) {
+    c.fillRect(wide * 0.26, 0, wide * 0.18, high);
+    c.fillRect(wide * 0.56, 0, wide * 0.18, high);
+  },
+  split(c, wide, high) { c.fillRect(wide / 2, 0, wide / 2, high); },
+  checks(c, wide, high) {
+    const across = Math.max(2, Math.round(wide / 0.19) * 2), size = wide / across;
+    for (let row = 0; row * size < high; row++) {
+      for (let column = row % 2; column < across; column += 2) c.fillRect(column * size, row * size, size, size);
+    }
+  },
+  plaid(c, wide, high) {
+    const step = wide / Math.round(wide / 0.16);
+    for (const [at, thick, strength] of [[0.1, 0.4, 0.45], [0.75, 0.08, 0.9]]) {
+      c.globalAlpha = strength;
+      for (let x = 0; x < wide - 0.01; x += step) c.fillRect(x + at * step, 0, thick * step, high);
+      for (let y = 0; y < high; y += step) c.fillRect(0, y + at * step, wide, thick * step);
+    }
+  },
+  zigzag(c, wide, high) {
+    const teeth = Math.max(3, Math.round(wide / 0.11)), step = wide / teeth, tall = step * 0.7;
+    for (let y = step * 0.4; y < high; y += step * 1.7) {
+      c.beginPath();
+      for (let i = 0; i <= teeth * 2; i++) c.lineTo(i * step / 2, y + (i % 2) * tall);
+      for (let i = teeth * 2; i >= 0; i--) c.lineTo(i * step / 2, y + (i % 2) * tall + step * 0.55);
+      c.fill();
+    }
+  },
+  mountains(c, wide, high, where) {
+    if (where === 'sleeve') return;
+    const peaks = Math.max(2, Math.round(wide / 0.26)), step = wide / peaks, tall = Math.min(0.24, high * 0.45);
+    for (const [move, size, strength] of [[0.5, 1.3, 0.5], [0, 1, 1]]) {
+      c.globalAlpha = strength;
+      c.beginPath();
+      c.moveTo(-step, high);
+      for (let i = -1; i <= peaks + 1; i++) {
+        c.lineTo((i + move) * step, high * 0.8);
+        c.lineTo((i + move + 0.5) * step, high * 0.8 - tall * size);
+      }
+      c.lineTo(wide + step * 2, high);
+      c.fill();
+    }
+  },
+  bolt(c, wide, high) {
+    const shape = [[0.62, 0.04], [0.14, 0.55], [0.46, 0.55], [0.34, 0.96], [0.88, 0.42], [0.54, 0.42]];
+    c.beginPath();
+    for (const [x, y] of shape) c.lineTo(x * wide, y * high);
+    c.fill();
+  },
+  spots(c, wide, high) {
+    const across = Math.round(wide / 0.11), step = wide / across;
+    for (let row = 0; row * step < high + step; row++) {
+      for (let i = 0; i <= across; i++) {
+        c.beginPath();
+        c.arc((i + (row % 2) / 2) * step, (row + 0.5) * step, step * 0.27, 0, 7);
+        c.fill();
+      }
+    }
+  },
+  stars(c, wide, high) {
+    const random = makeRandom(12);
+    const step = 0.17;
+    for (let row = 0; row * step < high; row++) {
+      const x = wide * (row % 2 ? 0.72 : 0.28), y = (row + 0.5) * step, size = 0.06 + random() * 0.035, turn = random() * 6;
+      c.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const far = i % 2 ? size * 0.42 : size, way = turn + i * Math.PI / 5;
+        c.lineTo(x + Math.cos(way) * far, y + Math.sin(way) * far);
+      }
+      c.fill();
+    }
+  },
+  camo(c, wide, high) {
+    const random = makeRandom(7), second = c.fillStyle;
+    for (let i = 0; i < wide * high * 110; i++) {
+      c.fillStyle = i % 3 === 2 ? 'rgba(0, 0, 0, 0.4)' : second;
+      c.globalAlpha = i % 3 === 2 ? 1 : 0.75;
+      const x = random() * wide, y = random() * high;
+      const blobs = Array.from({ length: 4 }, () => [(random() - 0.5) * 0.11, (random() - 0.5) * 0.05, 0.02 + random() * 0.025]);
+      for (const around of [-wide, 0, wide]) {  // carries on around the back
+        c.beginPath();
+        for (const [dx, dy, size] of blobs) {
+          c.moveTo(x + dx + around, y + dy);
+          c.ellipse(x + dx + around, y + dy, size * 1.5, size, 0, 0, 7);
+        }
+        c.fill();
+      }
+    }
+  },
+  splatter(c, wide, high) {
+    const random = makeRandom(31);
+    for (let i = 0; i < wide * high * 260; i++) {
+      const x = random() * wide, y = random() * high, size = 0.004 + Math.pow(random(), 4) * 0.045;
+      for (const around of [-wide, 0, wide]) {
+        c.beginPath();
+        c.arc(x + around, y, size, 0, 7);
+        c.fill();
+      }
+    }
+  },
+};
+function paintDesign(canvas, wide, high, where, design, first, second) {
+  const c = canvas.getContext('2d');
+  c.setTransform(canvas.width / wide, 0, 0, canvas.height / high, 0, 0);
+  c.globalAlpha = 1;
+  c.fillStyle = first;
+  c.fillRect(0, 0, wide, high);
+  c.fillStyle = second;
+  c.beginPath();
+  DESIGNS[design](c, wide, high, where);
+}
+
 // ---------- The snowboarder ----------
 function addRider(THREE, scene) {
   const paint = (color = '#ffffff', roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness });
   // These get their colours from the outfit, in wear below.
   const jacket = paint(), panel = paint(), trim = paint(), pants = paint(), boots = paint();
-  const beanie = paint(undefined, 0.95), glove = paint(), scarf = paint(), strap = paint();
-  const lens = paint(undefined, 0.1), deck = paint(undefined, 0.4);
+  // Cloth with a design on it: a picture that wraps around, with its real size in metres.
+  const printed = (where, wide, high, roughness) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = where === 'board' ? 128 : 512;
+    canvas.height = where === 'board' ? 512 : 256;
+    const material = paint(undefined, roughness);
+    material.map = new THREE.CanvasTexture(canvas);
+    material.map.colorSpace = THREE.SRGBColorSpace;
+    material.map.anisotropy = 4;
+    let painted = '';
+    const print = (...look) => {
+      if (painted === look.join()) return;
+      painted = look.join();
+      paintDesign(canvas, wide, high, where, ...look);
+      material.map.needsUpdate = true;
+    };
+    return { material, print };
+  };
+  const coatPrint = printed('coat', 1.5, 0.73), sleevePrint = printed('sleeve', 0.62, 0.5);
+  const legPrint = printed('leg', 0.76, 0.64), hatPrint = printed('hat', 1.2, 0.26, 0.95), boardPrint = printed('board', 0.38, 1.74, 0.4);
+  const beanie = paint(undefined, 0.95), pom = paint(undefined, 0.95), glove = paint(), scarf = paint(), strap = paint();
+  const lens = paint(undefined, 0.1);
   const frame = paint('#17181d', 0.4), skin = paint('#d39b76');
   const wear = (outfit) => {
     jacket.color.set(outfit.jacket);
@@ -1257,12 +1474,18 @@ function addRider(THREE, scene) {
     for (const cloth of [panel, strap]) cloth.color.set(outfit.stripe);
     for (const cloth of [glove, scarf]) cloth.color.set(outfit.gloves);
     pants.color.set(outfit.pants);
-    beanie.color.set(outfit.beanie);
+    beanie.color.set(outfit.beanieDesign === 'fold' ? outfit.beanieSecond : outfit.beanie);  // the fold
+    pom.color.set(outfit.beanieSecond);
+    bobble.visible = outfit.beanieDesign === 'bobble';
+    band.visible = outfit.jacketDesign === 'stripe';
+    for (const print of [coatPrint, sleevePrint]) print.print(outfit.jacketDesign, outfit.jacket, outfit.stripe);
+    legPrint.print(outfit.pantsDesign, outfit.pants, outfit.pantsSecond);
+    hatPrint.print(outfit.beanieDesign, outfit.beanie, outfit.beanieSecond);
+    boardPrint.print(outfit.boardDesign, outfit.board, outfit.boardSecond);
     lens.color.set(outfit.goggles);
     boots.color.set(outfit.boots);
-    deck.color.set(outfit.board);
   };
-  beanie.side = lens.side = THREE.DoubleSide;
+  hatPrint.material.side = beanie.side = lens.side = THREE.DoubleSide;
 
   const root = new THREE.Group();   // sits on the snow and points where you're going
   const lean = new THREE.Group();   // tips into turns and swings sideways to brake
@@ -1280,6 +1503,13 @@ function addRider(THREE, scene) {
     parent.add(mesh);
     return mesh;
   };
+  // Spreads a design evenly from the bottom of a shape to the top.
+  const spread = (geometry) => {
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox, { position, uv } = geometry.attributes;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, (position.getY(i) - min.y) / (max.y - min.y));
+    return geometry;
+  };
   // A smooth, rounded limb that can be thicker at one end than the other.
   const limb = (parent, material, radius, from, to, endRadius = radius) => {
     const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
@@ -1292,7 +1522,7 @@ function addRider(THREE, scene) {
       const turn = i / 8 * Math.PI / 2;
       outline.push(new THREE.Vector2(Math.cos(turn) * endRadius, long / 2 + Math.sin(turn) * endRadius));
     }
-    const mesh = new THREE.Mesh(new THREE.LatheGeometry(outline, 22), material);
+    const mesh = new THREE.Mesh(spread(new THREE.LatheGeometry(outline, 22)), material);
     mesh.position.copy(a).add(b).multiplyScalar(0.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
     parent.add(mesh);
@@ -1302,7 +1532,7 @@ function addRider(THREE, scene) {
   const rounded = (parent, material, outline, deep) => {
     const curve = new THREE.SplineCurve(outline.map(([wide, high]) => new THREE.Vector2(wide, high)));
     const points = curve.getPoints(30).map((point) => new THREE.Vector2(Math.max(0, point.x), point.y));
-    const mesh = new THREE.Mesh(new THREE.LatheGeometry(points, 32), material);
+    const mesh = new THREE.Mesh(spread(new THREE.LatheGeometry(points, 32)), material);
     mesh.scale.x = deep;
     parent.add(mesh);
     return mesh;
@@ -1310,17 +1540,21 @@ function addRider(THREE, scene) {
   // The board points forward (negative z). The body faces sideways, like a real rider.
   const legs = [], LEG = 0.415;  // how long each half of a leg is
   // It's 1.74 m long and 0.38 m wide, which would reach up to about his chin.
-  const board = limb(lean, deck, 0.19, [0, 0, 0.68], [0, 0, -0.68]);
+  const board = limb(lean, boardPrint.material, 0.19, [0, 0, 0.68], [0, 0, -0.68]);
+  // Its design lies flat instead of wrapping around.
+  const { position: boardSpots, uv: boardUv } = board.geometry.attributes;
+  for (let i = 0; i < boardUv.count; i++) boardUv.setX(i, boardSpots.getX(i) / 0.38 + 0.5);
   board.scale.z = 0.147;
   board.position.y = 0.06;
   for (const z of [-0.36, 0.36]) {
     limb(lean, boots, 0.1, [-0.08, 0.17, z], [0.13, 0.16, z], 0.088);
     limb(lean, boots, 0.1, [-0.04, 0.2, z], [-0.03, 0.34, z]);
-    // Both halves are the same width at the knee, so it stays round however far it bends.
+    // Both halves are round at the knee, so it looks right however far it bends. The shin is
+    // a tiny bit smaller there, so the two designs don't flicker against each other.
     legs.push({
       z,
-      shin: limb(lean, pants, 0.126, [0, 0, 0], [0, LEG, 0], 0.112),
-      thigh: limb(lean, pants, 0.112, [0, 0, 0], [0, LEG, 0], 0.118),
+      shin: limb(lean, legPrint.material, 0.126, [0, 0, 0], [0, LEG, 0], 0.107),
+      thigh: limb(lean, legPrint.material, 0.112, [0, 0, 0], [0, LEG, 0], 0.118),
     });
   }
   const hips = ball(upper, pants, 0.19, -0.07, 0.985, 0);
@@ -1341,9 +1575,9 @@ function addRider(THREE, scene) {
   coat.position.set(-0.055, 0, 0);
   coat.rotation.z = -0.05;
   torso.parts.add(coat);
-  rounded(coat, jacket, [[0, 0.93], [0.14, 0.935], [0.235, 0.965], [0.256, 1.02], [0.257, 1.1], [0.25, 1.2], [0.26, 1.36], [0.25, 1.48], [0.19, 1.58], [0.1, 1.64], [0, 1.66]], 0.84);
+  rounded(coat, coatPrint.material, [[0, 0.93], [0.14, 0.935], [0.235, 0.965], [0.256, 1.02], [0.257, 1.1], [0.25, 1.2], [0.26, 1.36], [0.25, 1.48], [0.19, 1.58], [0.1, 1.64], [0, 1.66]], 0.84);
   rounded(coat, trim, [[0.19, 0.945], [0.24, 0.96], [0.26, 0.995], [0.263, 1.03], [0.22, 1.045]], 0.84);
-  rounded(coat, panel, [[0.22, 1.27], [0.2585, 1.275], [0.263, 1.33], [0.265, 1.385], [0.22, 1.39]], 0.845);
+  const band = rounded(coat, panel, [[0.22, 1.27], [0.2585, 1.275], [0.263, 1.33], [0.265, 1.385], [0.22, 1.39]], 0.845);
   const hood = ball(coat, jacket, 0.145, -0.14, 1.57, 0);
   hood.scale.set(0.72, 0.8, 1.15);
   ball(coat, trim, 0.108, -0.1, 1.622, 0).scale.set(0.8, 0.6, 1.15);
@@ -1352,8 +1586,8 @@ function addRider(THREE, scene) {
     [frontArm, [0.0, 1.52, -0.18], [0.04, 1.38, -0.5], [0.18, 1.3, -0.74], [0.22, 1.28, -0.84]],
     [backArm, [0.0, 1.52, 0.16], [0.0, 1.38, 0.46], [0.15, 1.32, 0.69], [0.19, 1.3, 0.78]],
   ]) {
-    limb(arm.parts, jacket, 0.112, shoulder, elbow, 0.092);
-    limb(arm.parts, jacket, 0.092, elbow, wrist, 0.08);
+    limb(arm.parts, sleevePrint.material, 0.112, shoulder, elbow, 0.092);
+    limb(arm.parts, sleevePrint.material, 0.088, elbow, wrist, 0.08);
     const mix = (t) => wrist.map((value, i) => value + (palm[i] - value) * t);
     limb(arm.parts, trim, 0.085, mix(-0.2), mix(0.1));  // cuff
     limb(arm.parts, glove, 0.068, mix(0.45), mix(1.1), 0.076);
@@ -1376,9 +1610,10 @@ function addRider(THREE, scene) {
   };
   ball(head, skin, 0.182, -0.02, 1.925, 0.01);
   around(scarf, 0.187, Math.PI * 2, 1.98, Math.PI);      // neck warmer pulled up over the chin
-  around(beanie, 0.205, Math.PI * 2, 0, 1.2).scale.y = 1.16;                 // a beanie, pulled down at the back
+  around(hatPrint.material, 0.205, Math.PI * 2, 0, 1.2).scale.y = 1.16;                 // a beanie, pulled down at the back
   around(beanie, 0.205, Math.PI * 2 - 2.5, 1.1, 1.85).rotation.y = Math.PI;
   const fold = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.026, 10, 40), beanie);
+  const bobble = ball(head, pom, 0.075, -0.02, 2.2, 0.01);
   fold.position.set(-0.02, 2.015, 0.01);
   fold.rotation.x = Math.PI / 2;
   fold.scale.z = 1.7;
@@ -2917,39 +3152,98 @@ function makeRestartKey(restart) {
 
 // ---------- The menu ----------
 // Opens with P, the Menu button, or a moment after you finish. wear puts an outfit on the
-// snowboarder, and opened, closed and restart tell the game what to do.
-function makeMenu({ wear, opened, closed, restart }) {
+// snowboarder, looking says which part you're editing, and opened, closed and restart tell
+// the game what to do.
+function makeMenu({ wear, looking, opened, closed, restart }) {
   const find = (id) => document.getElementById(id);
-  const outfit = loadOutfit(), swatches = [];
-  const dress = (changes) => {
+  const outfit = loadOutfit();
+  let refresh = () => {};  // updates the buttons for the part you're editing
+  const change = (changes) => {
     Object.assign(outfit, changes);
     wear(outfit);
-    for (const { button, part, colour } of swatches) button.setAttribute('aria-pressed', outfit[part] === colour);
-  };
-  const change = (changes) => {
-    dress(changes);
     saveOutfit(outfit);
+    refresh();
   };
+  wear(outfit);
 
-  for (const part in OUTFIT) {
-    const row = document.createElement('div'), name = document.createElement('span'), colours = document.createElement('div');
-    row.className = 'part';
-    name.className = 'name';
-    name.textContent = OUTFIT[part].name;
-    colours.className = 'colours';
-    for (const [colourName, colour] of Object.entries(OUTFIT[part].colours)) {
+  // Rows of colours, with one at the end that lets you pick any colour at all.
+  function addColours(title, key, colours) {
+    const heading = document.createElement('h2'), grid = document.createElement('div');
+    heading.textContent = title;
+    grid.className = 'colours';
+    const buttons = Object.entries(colours).map(([name, colour]) => {
       const button = document.createElement('button');
       button.style.setProperty('--colour', colour);
-      button.title = colourName;
-      button.setAttribute('aria-label', `${OUTFIT[part].name}: ${colourName}`);
-      button.addEventListener('click', () => change({ [part]: colour }));
-      swatches.push({ button, part, colour });
-      colours.append(button);
-    }
-    row.append(name, colours);
-    find('parts').append(row);
+      button.title = name;
+      button.setAttribute('aria-label', `${title}: ${name}`);
+      button.addEventListener('click', () => change({ [key]: colour }));
+      return { button, colour };
+    });
+    const any = document.createElement('input');
+    any.type = 'color';
+    any.title = 'Any colour';
+    any.setAttribute('aria-label', `${title}: pick any colour`);
+    any.addEventListener('input', () => change({ [key]: any.value.toLowerCase() }));
+    grid.append(...buttons.map(({ button }) => button), any);
+    find('editor').append(heading, grid);
+    return {
+      update() {
+        let found = false;
+        for (const { button, colour } of buttons) {
+          const chosen = outfit[key] === colour;
+          found ||= chosen;
+          button.classList.toggle('chosen', chosen);
+          button.setAttribute('aria-pressed', chosen);
+        }
+        any.classList.toggle('chosen', !found);
+        any.value = outfit[key];
+      },
+      show(shown) { heading.hidden = grid.hidden = !shown; grid.style.display = shown ? '' : 'none'; },
+    };
   }
-  dress({});
+
+  function edit(part) {
+    const { name, colours, designs, second } = OUTFIT[part], updates = [];
+    const box = find('editor');
+    box.replaceChildren();
+    box.scrollTop = 0;
+    for (const button of find('parts').children) button.setAttribute('aria-pressed', button.dataset.part === part);
+    updates.push(addColours(part === 'gloves' ? 'Gloves and scarf colour' : `${name} colour`, part, { ...colours, ...MORE_COLOURS }).update);
+    if (designs) {
+      const heading = document.createElement('h2'), grid = document.createElement('div');
+      heading.textContent = 'Design';
+      grid.className = 'designs';
+      box.append(heading, grid);
+      for (const design in designs) {
+        const button = document.createElement('button'), picture = document.createElement('canvas');
+        picture.width = 132;
+        picture.height = 84;
+        button.append(picture, designs[design]);
+        button.addEventListener('click', () => change({ [`${part}Design`]: design }));
+        grid.append(button);
+        updates.push(() => {
+          const chosen = outfit[`${part}Design`] === design;
+          button.classList.toggle('chosen', chosen);
+          button.setAttribute('aria-pressed', chosen);
+          paintDesign(picture, 0.55, 0.35, 'icon', design, outfit[part], outfit[second.key]);
+        });
+      }
+      // A plain design doesn't need a second colour.
+      const extra = addColours('Design colour', second.key, { ...MORE_COLOURS, ...colours });
+      updates.push(extra.update, () => extra.show(outfit[`${part}Design`] !== 'plain'));
+    }
+    refresh = () => { for (const update of updates) update(); };
+    refresh();
+    looking(part);
+  }
+  for (const part in OUTFIT) {
+    const button = document.createElement('button');
+    button.textContent = OUTFIT[part].name;
+    button.dataset.part = part;
+    button.addEventListener('click', () => edit(part));
+    find('parts').append(button);
+  }
+  edit('jacket');
 
   const letGoOfKeys = () => { for (const code in keys) keys[code] = code === 'stickX' ? 0 : false; };
   function open() {
@@ -2980,8 +3274,15 @@ function makeMenu({ wear, opened, closed, restart }) {
   find('start-again').addEventListener('click', () => { close(); restart(); });
   find('original').addEventListener('click', () => change(originalOutfit()));
   find('surprise').addEventListener('click', () => {
-    const pick = (list) => list[Math.floor(Math.random() * list.length)];
-    change(Object.fromEntries(Object.keys(OUTFIT).map((part) => [part, pick(Object.values(OUTFIT[part].colours))])));
+    const pick = (list) => list[Math.floor(Math.random() * list.length)], changes = {};
+    for (const [part, { colours, designs, second }] of Object.entries(OUTFIT)) {
+      const all = [...Object.values(colours), ...Object.values(MORE_COLOURS)];
+      changes[part] = pick(all);
+      if (!designs) continue;
+      changes[`${part}Design`] = pick(Object.keys(designs));
+      changes[second.key] = pick(all.filter((colour) => colour !== changes[part]));
+    }
+    change(changes);
   });
   return open;
 }
@@ -3091,10 +3392,11 @@ function start(THREE) {
   // hill to show off the outfit. Drag to turn the camera around him.
   const MENU_AFTER = 2.5;         // seconds after the finish that the menu opens
   const menuBox = document.getElementById('menu'), cameraWas = new THREE.Vector3();
-  let model = null, around = 0, dragging = null;
+  let model = null, around = 0, dragging = null, editing = 'jacket', high = 1.5;
   const openMenu = makeMenu({
     wear,
     restart,
+    looking(part) { editing = part; },
     opened() {
       cameraWas.copy(camera.position);
       model = makeRider();
@@ -3128,7 +3430,8 @@ function start(THREE) {
     camera.fov = 35;
     const far = Math.max(2.5 / freeHigh, 2.5 / freeWide) * height / 2 / Math.tan(camera.fov * Math.PI / 360);
     const x = model.x + Math.cos(around) * far, z = model.z + Math.sin(around) * far;
-    camera.position.set(x, Math.max(model.y + 1.5, groundHeight(x, z) + 0.5), z);
+    high = ease(high, editing === 'board' ? 3.4 : 1.5, 5, dt);  // look down at the board to see its design
+    camera.position.set(x, Math.max(model.y + high, groundHeight(x, z) + 0.5), z);
     camera.lookAt(model.x, model.y + 0.95, model.z);
     camera.setViewOffset(width, height, (width - freeWide) / 2, (height - freeHigh) / 2, width, height);
     moveSunlight(model);
