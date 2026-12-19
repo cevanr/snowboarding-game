@@ -27,6 +27,7 @@ It should feel similar to the game CORK7. The best parts to borrow are:
 - Spins, flips, grabs, and grinds on rails and boxes
 - The way your board hits a rail picks the grind: 50-50, Nosepress, Tailpress, Crooked, Feeble, Smith, Boardslide, Lipslide, Noseslide or Tailslide, with Frontside or Backside for most
 - Tricks use real snowboard names: Tamedog, Wildcat, Supercat, Rodeo, Misty, Cab, Frontside, Backside and Switch
+- Grabs: Indy, Melon and Truck Driver. Holding longer scores more, but you crash if you don't let go before landing
 - Simple tricks take one key press
 - Holding a key makes a bigger trick worth more points, but you have to let go in time to land it
 - Linking tricks together gives a small bonus, but it isn't the main way to score
@@ -43,13 +44,13 @@ It should feel similar to the game CORK7. The best parts to borrow are:
 | W / S | Speed up / brake | Tamedog (front flip) / Wildcat (backflip) |
 | Space | Jump, also off rails | - |
 | I / K | - | Also Tamedog / Wildcat |
-| J / L | - | Two different grabs |
+| J / L | - | Indy / Melon grab (both together: Truck Driver) |
 | R (hold 2 seconds) | Restart | Restart |
 
 On a touch screen:
 
 - Left thumb: a stick that does the same as WASD
-- Right thumb: tap to jump
+- Right thumb: tap to jump, or hold the Indy or Melon button to grab
 - Restart button: hold for 2 seconds
 
 ## Look

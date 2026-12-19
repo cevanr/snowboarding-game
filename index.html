@@ -72,6 +72,12 @@
   #stick { width: 132px; height: 132px; left: calc(22px + env(safe-area-inset-left)); bottom: calc(22px + env(safe-area-inset-bottom)); }
   #knob { width: 58px; height: 58px; border-radius: 50%; background: rgba(255, 255, 255, 0.9); }
   #jump { width: 112px; height: 112px; right: calc(26px + env(safe-area-inset-right)); bottom: calc(30px + env(safe-area-inset-bottom)); }
+  #touch .grab {
+    width: 80px; height: 80px; font-size: 19px; pointer-events: auto; touch-action: none;
+    bottom: calc(152px + env(safe-area-inset-bottom));
+  }
+  #indy { right: calc(98px + env(safe-area-inset-right)); }
+  #melon { right: calc(10px + env(safe-area-inset-right)); }
   #touch #again {
     width: 76px; height: 76px; right: calc(16px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top));
     font-size: 15px; pointer-events: auto; touch-action: none;
@@ -110,6 +116,8 @@
   <div class="zone right"></div>
   <div id="stick" class="round"><div id="knob"></div></div>
   <div id="jump" class="round">Jump</div>
+  <div id="indy" class="round grab">Indy</div>
+  <div id="melon" class="round grab">Melon</div>
   <div id="again" class="round">Restart</div>
 </div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -423,13 +431,16 @@ function setUpTouch() {
     jumpButton.classList.remove('pressed');
   });
 
-  track(again, () => {
-    keys.KeyR = true;
-    again.classList.add('pressed');
-  }, () => {}, () => {
-    keys.KeyR = false;
-    again.classList.remove('pressed');
-  });
+  // These buttons hold a key down for as long as you press them.
+  for (const [button, code] of [[again, 'KeyR'], [find('indy'), 'KeyJ'], [find('melon'), 'KeyL']]) {
+    track(button, () => {
+      keys[code] = true;
+      button.classList.add('pressed');
+    }, () => {}, () => {
+      keys[code] = false;
+      button.classList.remove('pressed');
+    });
+  }
 }
 
 // ---------- How the rider moves ----------
@@ -471,6 +482,9 @@ function makeRider() {
     spin: 0,                 // how far you've spun in the air: + is right, - is left
     spinRate: 0,
     spinPush: 0, flipPush: 0,  // these build up first, so turns start gently
+    grab: '', grabHeld: 0,   // the grab you're holding right now, and for how long
+    bestGrab: '', bestGrabHeld: 0,  // the longest one in this jump, which is the one that counts
+    frontReach: 0, backReach: 0,    // how far each hand has reached for the board (0 to 1)
     ready: {},               // which of WASD have been let go since take-off
     score: 0,
     finished: false,         // true once you've crossed the finish line
@@ -497,7 +511,7 @@ function moveRider(rider, keys, dt) {
   rider.jumpHeld = !!keys.Space;
   rider.jumpWait = Math.max(0, rider.jumpWait - dt);
 
-  if (rider.mode !== 'air') rider.ready = {};
+  if (rider.mode !== 'air') Object.assign(rider, { ready: {}, grab: '', grabHeld: 0, bestGrab: '', bestGrabHeld: 0 });
   if (rider.mode === 'snow') rider.hopped = rider.offRail = false;
   if (rider.mode === 'snow' || rider.mode === 'crash') rider.chain = 0;
   const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
@@ -771,21 +785,22 @@ function trickName(rider, ontoRail = false) {
   if (rider.mode === 'rail') return rider.grindName;
   const flips = Math.floor((Math.abs(rider.flip) + SAFE_TILT) / FULL_TURN);
   const degrees = countHalfSpins(rider, ontoRail) * 180;
-  if (!flips && !degrees) return '';
-
   const forward = rider.flip > 0, isSwitch = rider.backwards;
+  const grab = rider.bestGrab && ` ${rider.bestGrab}`;  // goes after the rest of the name
+  if (!flips && !degrees) return grab && (isSwitch ? `Switch${grab}` : rider.bestGrab);
+
   const many = flips > 1 ? `${['Double', 'Triple', 'Quad'][flips - 2] || `${flips}x`} ` : '';
   if (!degrees) {
     const flip = flips === 2 && !forward ? 'Supercat' : many + (forward ? 'Tamedog' : 'Wildcat');
-    return isSwitch ? `Switch ${flip}` : flip;
+    return (isSwitch ? `Switch ${flip}` : flip) + grab;
   }
 
   const frontside = isSwitch ? rider.spin > 0 : rider.spin < 0;
-  if (!flips && isSwitch && frontside && degrees === 180) return 'Half Cab';
+  if (!flips && isSwitch && frontside && degrees === 180) return `Half Cab${grab}`;
   let way = frontside ? 'Frontside' : 'Backside';
   if (isSwitch) way = frontside ? 'Cab' : 'Switch Backside';
   const flip = flips ? `${many}${forward ? 'Misty' : 'Rodeo'} ` : '';
-  return `${way} ${flip}${degrees + flips * 360}`;
+  return `${way} ${flip}${degrees + flips * 360}${grab}`;
 }
 
 // Bigger tricks are worth a lot more: a 180 is 100 points, a 360 is 250, a 540 is 450,
@@ -799,6 +814,7 @@ function trickPoints(rider, ontoRail = false) {
     const halfSpins = countHalfSpins(rider, ontoRail);
     points = flips * (flips + 3) * 75 + halfSpins * (halfSpins + 3) * 25;
     if (flips && halfSpins) points *= 1.2;   // both at once is harder
+    points += grabPoints(rider);
     if (rider.backwards) points *= 1.2;      // so is taking off backwards
   }
   points *= 1 + rider.chain * 0.1;           // a small bonus for linking tricks
@@ -842,7 +858,8 @@ function landedUpright(rider, rail = null) {
 
   rider.flip = tiltFromUpright(rider);
   rider.flipWay = rider.flipRate = 0;
-  if (Math.abs(rider.flip) <= SAFE_TILT && !sideways) {
+  const holdingOn = rider.grab && rider.grabHeld >= GRAB_COUNTS;
+  if (Math.abs(rider.flip) <= SAFE_TILT && !sideways && !holdingOn) {
     if (name) scoreTrick(rider, name, points);
     return true;
   }
@@ -873,7 +890,28 @@ function tumble(rider, dt) {
   }
 }
 
+// Grabs: J is the back hand on the toe side, and L is the front hand on the heel side.
+// Longer grabs score more, but you crash if you're still holding on when you land.
+const GRAB_COUNTS = 0.2;   // seconds you have to hold a grab before it counts
+function holdGrab(rider, keys, dt) {
+  const grab = keys.KeyJ && keys.KeyL ? 'Truck Driver' : keys.KeyJ ? 'Indy' : keys.KeyL ? 'Melon' : '';
+  if (grab !== rider.grab) rider.grabHeld = 0;
+  rider.grab = grab;
+  if (!grab) return;
+  rider.grabHeld += dt;
+  if (rider.grabHeld >= GRAB_COUNTS && rider.grabHeld > rider.bestGrabHeld) {
+    rider.bestGrab = grab;
+    rider.bestGrabHeld = rider.grabHeld;
+  }
+}
+function grabPoints(rider) {
+  if (!rider.bestGrab) return 0;
+  const points = Math.min(300, 50 + Math.floor(rider.bestGrabHeld / 0.25) * 50);
+  return rider.bestGrab === 'Truck Driver' ? points * 1.5 : points;
+}
+
 function flyThroughAir(rider, keys, dt) {
+  holdGrab(rider, keys, dt);
   turnFlip(rider, keys, dt);
   turnSpin(rider, keys, dt);
   rider.steer = rider.turn = ease(rider.turn, 0, 5, dt);
@@ -978,6 +1016,9 @@ function updateLooks(rider, keys, dt) {
   rider.twist += rider.twistRate * dt;
   rider.tuck = ease(rider.tuck, onSnow && keys.KeyW && !braking ? 1 : 0, 6, dt);
   rider.squash = ease(rider.squash, 0, 5, dt);
+  const grab = rider.mode === 'air' ? rider.grab : '';
+  rider.backReach = ease(rider.backReach, grab && grab !== 'Melon' ? 1 : 0, 11, dt);
+  rider.frontReach = ease(rider.frontReach, grab && grab !== 'Indy' ? 1 : 0, 11, dt);
 
   // Riding backwards: the rider looks over the other shoulder.
   if (onSnow || onRail) {
@@ -1042,14 +1083,18 @@ function addRider(THREE, scene) {
   };
 
   // The board points forward (negative z). The body faces sideways, like a real rider.
+  const legs = [];
   const board = limb(lean, deck, 0.2, [0, 0, 0.82], [0, 0, -0.82]);
   board.scale.z = 0.14;
   board.position.y = 0.06;
   for (const z of [-0.36, 0.36]) {
     limb(lean, boots, 0.11, [-0.07, 0.19, z], [0.12, 0.17, z]);
     limb(lean, boots, 0.115, [-0.04, 0.2, z], [-0.02, 0.38, z]);
-    limb(lean, pants, 0.125, [-0.02, 0.4, z], [0.14, 0.7, z * 0.85]);
-    limb(upper, pants, 0.145, [0.14, 0.7, z * 0.85], [-0.08, 1.02, z * 0.35]);
+    legs.push({
+      z,
+      shin: limb(lean, pants, 0.125, [-0.02, 0.4, z], [0.14, 0.7, z * 0.85]),
+      thigh: limb(upper, pants, 0.145, [0.14, 0.7, z * 0.85], [-0.08, 1.02, z * 0.35]),
+    });
   }
   // The top half turns at the hips, and each arm turns at its shoulder.
   const joint = (parent, x, y, z) => {
@@ -1094,6 +1139,35 @@ function addRider(THREE, scene) {
   const forward = new THREE.Vector3(), up = new THREE.Vector3(), right = new THREE.Vector3();
   const basis = new THREE.Matrix4();
 
+  // Moves a limb so it goes between two new ends.
+  const UP = new THREE.Vector3(0, 1, 0), start = new THREE.Vector3(), end = new THREE.Vector3();
+  const stretch = (mesh, from, to) => {
+    start.set(...from);
+    end.set(...to);
+    mesh.position.copy(start).add(end).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(UP, end.sub(start).normalize());
+  };
+  // Bends both knees. down is how far the hips have dropped.
+  const bendKnees = (amount, down) => {
+    for (const { z, shin, thigh } of legs) {
+      const kneeX = 0.14 + 0.14 * amount, kneeY = 0.7 - 0.14 * amount;
+      stretch(shin, [-0.02, 0.4, z], [kneeX, kneeY, z * 0.85]);
+      stretch(thigh, [kneeX, kneeY + down, z * 0.85], [-0.08, 1.02, z * 0.35]);
+    }
+  };
+  // Swings an arm so its hand touches a spot on the board.
+  const hand = new THREE.Vector3(), target = new THREE.Vector3(), swing = new THREE.Quaternion();
+  const reachFor = (arm, rest, spot, amount) => {
+    arm.turning.scale.setScalar(1);
+    if (amount < 0.01) return;
+    torso.parts.worldToLocal(lean.localToWorld(target.set(...spot))).sub(arm.turning.position);
+    hand.set(...rest).sub(arm.turning.position);
+    const longer = Math.min(1.3, target.length() / hand.length());
+    swing.setFromUnitVectors(hand.normalize(), target.normalize());
+    arm.turning.quaternion.slerp(swing, amount);
+    arm.turning.scale.setScalar(1 + (longer - 1) * amount);
+  };
+
   // Puts the model where the rider is, tilted to match the snow.
   return function showRider(rider) {
     const { x, y, z, heading } = rider;
@@ -1114,17 +1188,25 @@ function addRider(THREE, scene) {
 
     // Spinning: look and turn the shoulders ahead, pull the arms and knees in, and bank over.
     const tight = Math.min(1, Math.abs(rider.twist));
-    torso.turning.rotation.y = -rider.twist * 0.55;
-    frontArm.turning.rotation.y = -tight * 0.75;
-    backArm.turning.rotation.y = tight * 0.75;
+    // Grabbing: pull the board up, crouch, and fold over towards the hand that's reaching.
+    const back = rider.backReach, front = rider.frontReach, grabbing = Math.max(back, front);
+    const onlyFront = front * (1 - back);
+    torso.turning.rotation.set(-onlyFront * 1.05, -rider.twist * 0.55 * (1 - grabbing * 0.6), onlyFront * 0.3 - back * 0.95);
+    frontArm.turning.rotation.set(0, -tight * 0.75, 0);
+    backArm.turning.rotation.set(0, tight * 0.75, 0);
+    lean.position.y = -1 + grabbing * 0.3;
     flipper.rotation.z = -rider.twist * 0.2;
     head.rotation.y = -rider.look * 2 - rider.twist * 0.45;
     flipper.rotation.x = rider.backwards ? rider.flip : -rider.flip;  // front flips go the way you're moving
     flipper.position.y = 1 - rider.fallen * 0.72;
     lean.rotation.z = -rider.turn * 0.45 * Math.max(-1, Math.min(1, rider.speed / 12));
     lean.rotation.y = -rider.skid * 1.2 - rider.spin;
-    upper.position.y = -Math.max(rider.tuck * 0.22, rider.squash * 0.35, tight * 0.2);
+    upper.position.y = -Math.max(rider.tuck * 0.22, rider.squash * 0.35, tight * 0.2, grabbing * 0.42);
     upper.rotation.x = -rider.tuck * 0.25;
+    bendKnees(grabbing, grabbing * 0.42);
+    root.updateWorldMatrix(true, true);
+    reachFor(frontArm, [0.22, 1.28, -0.84], [-0.2, 0.1, -0.14], front);
+    reachFor(backArm, [0.19, 1.3, 0.78], [0.2, 0.1, 0.06], back);
   };
 }
 
