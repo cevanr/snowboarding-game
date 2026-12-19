@@ -892,6 +892,20 @@ const isFinished = (rider) => rider.z < -COURSE_LENGTH;
 // You stop by yourself after the finish, but W still lets you ride away.
 const isBraking = (rider, keys) => !!keys.KeyS || (isFinished(rider) && !keys.KeyW);
 
+// Riding up the part of a jump that throws you into the air.
+function goingUpJump(rider) {
+  const way = Math.sign(rider.speed) * 0.3;
+  const aheadX = rider.x + Math.sin(rider.heading) * way, aheadZ = rider.z - Math.cos(rider.heading) * way;
+  return RAMPS.some((ramp) => {
+    if (ramp.type === 'lead-in') return false;
+    const here = rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z));
+    const along = alongOf(ramp, aheadX, aheadZ);
+    if (here <= 0) return false;
+    // Past the lip there's nothing left to climb, but it's still the jump's launch.
+    return along > ramp.length || rampShape(ramp, along, acrossOf(ramp, aheadX, aheadZ)) > here;
+  });
+}
+
 function rideSnow(rider, keys, dt) {
   // A touch stick can steer gently. Keys are all or nothing.
   const steer = keys.stickX || (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
@@ -925,7 +939,9 @@ function rideSnow(rider, keys, dt) {
     // The limit stops the steep side of a ramp from launching you into the sky.
     rider.climb = Math.min(7, (ground - rider.y) / dt);
     rider.y = ground;
-    if (rider.jumpWait > 0) {
+    if (rider.jumpWait > 0 && goingUpJump(rider)) {
+      rider.jumpWait = 0;  // the jump does the work, so Space doesn't add any height
+    } else if (rider.jumpWait > 0) {
       // Hopping off a rail's little ramp is a normal hop, so you don't fly over the rail.
       const onLeadIn = RAMPS.some((ramp) => ramp.type === 'lead-in'
         && rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z)) > 0);
