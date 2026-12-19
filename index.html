@@ -110,6 +110,12 @@
     border: 3px solid rgba(255, 255, 255, 0.85); background: rgba(29, 63, 143, 0.55); color: #fff;
     font: 18px 'Painted', 'Marker Felt', cursive;
   }
+  #rope {
+    position: fixed; left: 50%; top: 24%; transform: translateX(-50%); padding: 12px 24px; border-radius: 28px; cursor: pointer;
+    border: 3px solid #fff; background: rgba(212, 38, 44, 0.85); color: #fff; touch-action: none; visibility: hidden;
+    font: 24px 'Painted', 'Marker Felt', cursive;
+  }
+  #rope.shown { visibility: visible; }
   .touch #open-menu {
     width: 76px; height: 76px; padding: 0; border-radius: 50%; font-size: 17px; background: rgba(29, 63, 143, 0.38);
     right: calc(102px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top));
@@ -121,7 +127,7 @@
     font: 600 16px/1.3 system-ui, sans-serif; box-shadow: 0 0 30px rgba(20, 40, 80, 0.35);
   }
   .in-menu #menu { display: flex; }
-  .in-menu :is(#score, #tricks, #finish, #restart, #touch, #open-menu) { display: none; }
+  .in-menu :is(#score, #tricks, #finish, #restart, #touch, #open-menu, #rope) { display: none; }
   .in-menu canvas { cursor: grab; touch-action: none; }
   #menu h1 { margin: 0; color: #d4262c; font: 40px/1 'Painted', 'Marker Felt', cursive; }
   #menu p { margin: 0; }
@@ -193,6 +199,7 @@
   <div id="again" class="round">Restart</div>
 </div>
 <button id="open-menu">Menu (P)</button>
+<button id="rope" tabindex="-1"></button>
 <div id="menu" role="dialog" aria-labelledby="menu-title">
   <h1 id="menu-title"></h1>
   <p id="menu-score"></p>
@@ -238,6 +245,7 @@ function showMessage(text) {
 // daylight: how the light changes on the way down (explained in Day to night).
 // rows: lines of buildings. front is how far from the middle of the street they stand, and
 //   gap is how often one is missing. far rows use the buildings marked far.
+// extra, tow and chairlift are only for the park, and are explained there.
 // strings: where strings of lights hang over the street. hills and trees are behind the town.
 const MAPS = {
   town: {
@@ -361,7 +369,52 @@ const MAPS = {
     cars: ['#e0a92a', '#e0a92a', '#2b2d33', '#c9ccd0', '#2f4f74', '#8f2a2a'],
     hills: 0, trees: 0,
   },
+  park: {
+    name: 'Terrain park',
+    length: 670,
+    extra: 12,    // metres wider than a street on each side
+    tow: -25,     // the rope tow is this far from the middle
+    chairlift: 37,
+    straights: [
+      { from: -200, to: 130,  angle: 0 },
+      { from: 190,  to: 330,  angle: 12 },
+      { from: 400,  to: 520,  angle: -10 },
+      { from: 580,  to: 9999, angle: 0 },
+    ],
+    // Three lines side by side: a mix on the left, rails in the middle, big jumps on the right.
+    course: [
+      { type: 'rollers',  down: 35,  side: -14, length: 36, width: 10, height: 0.9 },
+      { type: 'kicker',   down: 108, side: -14, length: 7, width: 7, height: 2.1 },
+      { type: 'ledge',    down: 196, side: -14, length: 24, height: 0.7 },
+      { type: 'kink',     down: 258, side: -13, length: 30, height: 0.9 },
+      { type: 'box',      down: 318, side: -14, length: 20, height: 0.6 },
+      { type: 'tabletop', down: 372, side: -14, length: 38, width: 9, height: 2 },
+      { type: 'double',   down: 470, side: -13, length: 26, height: 0.8 },
+      { type: 'rainbow',  down: 530, side: -14, length: 18, height: 0.6 },
+      { type: 'kicker',   down: 582, side: -14, length: 7, width: 7, height: 2.1 },
+      { type: 'box',      down: 50,  side: 0,   length: 20, height: 0.6 },
+      { type: 'rail',     down: 105, side: 0,   length: 28, height: 1 },
+      { type: 'peak',     down: 168, side: 0,   length: 18, height: 0.6 },
+      { type: 'double',   down: 222, side: 0,   length: 28, height: 0.8 },
+      { type: 'rainbow',  down: 285, side: 0,   length: 18, height: 0.6 },
+      { type: 'log',      down: 338, side: 0,   length: 18, height: 0.5 },
+      { type: 'handrail', down: 392, side: 0,   length: 30, height: 0.9 },
+      { type: 'kink',     down: 458, side: 0,   length: 30, height: 0.9 },
+      { type: 'ledge',    down: 522, side: 0,   length: 28, height: 0.7 },
+      { type: 'peak',     down: 586, side: 0,   length: 18, height: 0.6 },
+      { type: 'jump',     down: 60,  side: 14,  length: 12, width: 14, height: 2.4 },
+      { type: 'gap',      down: 165, side: 14,  length: 10, width: 11, height: 2.3 },
+      { type: 'jump',     down: 270, side: 14,  length: 14, width: 15, height: 3 },
+      { type: 'tabletop', down: 378, side: 14,  length: 44, width: 13, height: 2.6 },
+      { type: 'jump',     down: 500, side: 14,  length: 15, width: 16, height: 3.6 },
+    ],
+    rows: [{ front: 42, gap: 0.25, start: -705 }],  // a few cabins below the finish
+    strings: [], cars: [],
+    hills: 1, trees: 1100, treeLine: 45,
+  },
 };
+// The park shares its light and cabins with the town.
+Object.assign(MAPS.park, { daylight: MAPS.town.daylight, buildings: MAPS.town.buildings });
 // The map comes from the end of the web address (?map=city), or else the last one you picked.
 const MAP_KEY = 'snowboarding-map';
 let mapName = 'town';
@@ -377,7 +430,8 @@ const MAP = MAPS[mapName];
 const COURSE_LENGTH = MAP.length;   // how far down the hill the finish is, in metres
 const SLOPE = 0.2;            // metres down for every metre along the street
 const STREET_HALF_WIDTH = 15; // the street is this wide on each side of the middle
-const EDGE = 16;              // the furthest you can ride from the middle
+const EXTRA = MAP.extra || 0;  // some maps are wider than a street
+const EDGE = 16 + EXTRA;       // the furthest you can ride from the middle
 
 function streetAngleAt(down) {
   const STRAIGHTS = MAP.straights;
@@ -422,7 +476,7 @@ function smooth(from, to, value) {
 // How far down the street a spot is. Measuring straight across from the middle of the
 // street keeps it level from side to side, even where it runs diagonally.
 function streetDistance(x, z) {
-  const across = Math.max(-24, Math.min(24, streetOffset(x, z)));
+  const across = Math.max(-24 - EXTRA, Math.min(24 + EXTRA, streetOffset(x, z)));
   let middleZ = z;
   for (let i = 0; i < 3; i++) middleZ = z - across * Math.sin(streetAngle(middleZ));
   return lookUp(street.distance, middleZ);
@@ -431,7 +485,7 @@ function streetDistance(x, z) {
 // The height of the plain ground at any spot, without any jumps on it.
 function baseHeight(x, z) {
   const away = Math.abs(streetOffset(x, z));
-  const curb = 0.6 * smooth(15, 18, away) * (1 - smooth(19.5, 22, away));  // shovelled snow
+  const curb = 0.6 * smooth(15, 18, away - EXTRA) * (1 - smooth(19.5, 22, away - EXTRA));  // shovelled snow
   const past = Math.max(0, away - 62);
   const hillside = MAP.hills * 34 * (1 - Math.exp(-past * past / 3000));               // behind the town
   const lumps = MAP.hills * smooth(62, 80, away) * Math.sin(x * 0.11 + z * 0.05) * Math.cos(z * 0.09) * 1.5;
@@ -657,6 +711,8 @@ const CRASH_TIME = 1.7;      // seconds before you're riding again
 const TOP_EDGE = 40;         // you can ride back up the hill to a little above the start
 const BOTTOM_EDGE = -COURSE_LENGTH - 150;
 
+const TOW_SPEED = 22, TOW_TOP = 8, TOW_BOTTOM = -COURSE_LENGTH - 40;  // the rope tow
+
 function makeRider() {
   return {
     mode: 'snow',            // 'snow', 'air', 'rail' or 'crash'
@@ -691,6 +747,9 @@ function makeRider() {
     offRail: false,          // in the air after a rail, so the board swings straight again
     slid: 0,                 // metres slid along this rail
     results: [],             // finished tricks waiting to be shown on the screen
+    towing: 0,               // 1 holding the rope tow, 2 letting go of it
+    towHeld: false,
+    hold: 0, holdGoal: 0, holdRate: 0,  // how far his hands have reached for the rope
     crashTime: 0,            // time left before you get back up
     fallSide: 1,             // falling on his front (1) or his back (-1)
     fallPower: 0,            // how hard the crash was (0 to 1)
@@ -724,18 +783,66 @@ function moveRider(rider, keys, dt) {
   if (rider.mode === 'snow') rider.hopped = rider.offRail = false;
   if (rider.mode === 'snow' || rider.mode === 'crash') rider.chain = 0;
   const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
-  if (rider.mode === 'snow') rideSnow(rider, keys, dt);
+  const grabRope = keys.KeyE && !rider.towHeld;
+  rider.towHeld = !!keys.KeyE;
+  if (grabRope && canGrabRope(rider)) {
+    // Riding back up starts a new score, so nobody can do the same trick over and over.
+    Object.assign(rider, { towing: 1, score: 0, finished: false, jumpWait: 0 });
+  } else if (grabRope && rider.towing === 1) {
+    letGoOfRope(rider);
+  }
+  if (rider.towing) rideTow(rider, dt);
+  else if (rider.mode === 'snow') rideSnow(rider, keys, dt);
   else if (rider.mode === 'air') flyThroughAir(rider, keys, dt);
   else if (rider.mode === 'crash') tumble(rider, dt);
   else slideRail(rider, dt);
 
-  if (rider.mode !== 'rail') {
+  if (rider.mode !== 'rail' && !rider.towing) {
     catchRail(rider, beforeY, dt);
     stayBesideRails(rider, beforeX, beforeZ, dt);
   }
   // The run ends when you're on the snow past the line, so a last trick still counts.
-  if (isFinished(rider) && rider.mode === 'snow') rider.finished = true;
+  if (isFinished(rider) && rider.mode === 'snow' && !rider.towing) rider.finished = true;
   updateLooks(rider, keys, dt);
+}
+
+// ---------- The rope tow ----------
+// Only some maps have one. Ride up to the rope and grab it with E, and it pulls you back up.
+const besideRope = (rider) => MAP.tow && Math.abs(streetOffset(rider.x, rider.z) - MAP.tow) < 3
+  && rider.z < TOW_TOP - 15 && rider.z > TOW_BOTTOM;
+const canGrabRope = (rider) => besideRope(rider) && rider.mode === 'snow' && !rider.towing;
+
+// You can't let go below the finish, or you'd finish again straight away.
+function letGoOfRope(rider) {
+  if (rider.z > -COURSE_LENGTH + 15) rider.towing = 2;
+}
+function rideTow(rider, dt) {
+  const wrap = (turn) => turn - Math.round(turn / FULL_TURN) * FULL_TURN;
+  const street = streetAngle(rider.z);
+  rider.steer = rider.turn = ease(rider.turn, 0, 9, dt);
+  if (rider.jumpWait > 0) {
+    rider.jumpWait = 0;
+    if (rider.towing === 1) letGoOfRope(rider);
+  }
+  if (rider.towing === 1) {
+    rider.heading += wrap(street + Math.PI - rider.heading) * (1 - Math.exp(-5 * dt));
+    rider.speed = ease(rider.speed, TOW_SPEED, 1.6, dt);
+    const offset = ease(streetOffset(rider.x, rider.z), MAP.tow + 0.5, 4, dt);  // just beside the rope
+    rider.z += Math.max(0, rider.speed) * Math.cos(street) * dt;
+    rider.x = offsetToX(offset, rider.z);
+    if (rider.z >= TOW_TOP) rider.towing = 2;
+  } else {
+    // Swing round towards the middle until he's facing down the hill again.
+    let left = wrap(street - rider.heading);
+    if (left > 2.6) left -= FULL_TURN;
+    const most = 2.6 * dt;
+    rider.heading += Math.max(-most, Math.min(most, left));
+    rider.speed = ease(rider.speed, 5, 2.5, dt);
+    goForward(rider, dt);
+    if (Math.abs(left) < 0.05) rider.towing = 0;
+  }
+  rider.y = groundHeight(rider.x, rider.z);
+  rider.climb = slopeAlong(rider.x, rider.z, rider.heading) * rider.speed;
 }
 
 function goForward(rider, dt) {
@@ -1311,16 +1418,17 @@ function loosenUp(rider, dt) {
 // None of this changes where you go, only how the rider looks.
 function updateLooks(rider, keys, dt) {
   const onSnow = rider.mode === 'snow', onRail = rider.mode === 'rail';
-  const braking = onSnow && isBraking(rider, keys);
+  const braking = onSnow && !rider.towing && isBraking(rider, keys);
   rider.skid = ease(rider.skid, braking ? 1 : 0, onRail ? 14 : 8, dt);
   // In a spin the shoulders go first and the board follows. They line up again as it slows.
   const ahead = rider.mode === 'air' ? rider.spinPush / SPIN_SPEED : 0;
   rider.twistRate = settle(rider.twist, rider.twistRate, ahead, 11, dt);
   rider.twist += rider.twistRate * dt;
-  rider.tuck = ease(rider.tuck, onSnow && keys.KeyW && !braking ? 1 : 0, 6, dt);
+  rider.tuck = ease(rider.tuck, onSnow && keys.KeyW && !braking && !rider.towing ? 1 : 0, 6, dt);
   rider.squash = ease(rider.squash, 0, 5, dt);
   loosenUp(rider, dt);
   const grab = rider.mode === 'air' ? rider.grab : '';
+  flow(rider, 'hold', rider.towing === 1 ? 1 : 0, 9, dt);
   flow(rider, 'backReach', grab && grab !== 'Melon' ? 1 : 0, 13, dt);
   flow(rider, 'frontReach', grab && grab !== 'Indy' ? 1 : 0, 13, dt);
 
@@ -1913,6 +2021,11 @@ function addRider(THREE, scene) {
     bendLegs();
     if (rider.fallen > 0.01) restOnSnow(rider);
     root.updateWorldMatrix(true, true);
+    if (rider.hold > 0.01) {  // both hands on the rope tow
+      reachFor(frontArm, [0.22, 1.28, -0.84], [0.5, 1.05, -0.62], rider.hold);
+      reachFor(backArm, [0.19, 1.3, 0.78], [0.5, 1.05, -0.1], rider.hold);
+      return;
+    }
     reachFor(frontArm, [0.22, 1.28, -0.84], [-0.19, 0.1, -0.14], front);
     reachFor(backArm, [0.19, 1.3, 0.78], [0.19, 0.1, 0.06], back);
   }
@@ -1965,11 +2078,11 @@ const lampPower = { value: 0 };  // how bright the pools of light on the snow ar
 // Lamps stand on alternating sides of the street, and floodlights stand beside every jump
 // and rail so you can always see what's coming.
 const LAMPS = [];
-for (let z = 60, i = 0; z > -COURSE_LENGTH - 250; z -= 13, i++) LAMPS.push({ z, offset: i % 2 ? 20.6 : -20.6 });
+for (let z = 60, i = 0; z > -COURSE_LENGTH - 250; z -= 13, i++) LAMPS.push({ z, offset: (i % 2 ? 20.6 : -20.6) + Math.sign(i % 2 - 0.5) * EXTRA });
 const FLOODLIGHTS = [...COURSE].sort((a, b) => a.down - b.down).flatMap((item) => {
   const { z } = spotOn(item, item.length / 2, 0);
-  return item.side > 3 ? [{ z, offset: 20.9 }] : item.side < -3 ? [{ z, offset: -20.9 }]
-    : [{ z, offset: -20.9 }, { z, offset: 20.9 }];
+  return item.side > 3 ? [{ z, offset: 20.9 + EXTRA }] : item.side < -3 ? [{ z, offset: -20.9 - EXTRA }]
+    : [{ z, offset: -20.9 - EXTRA }, { z, offset: 20.9 + EXTRA }];
 }).filter((light, i, all) =>  // one is enough where things are side by side
   !all.slice(0, i).some((other) => other.offset === light.offset && Math.abs(other.z - light.z) < 9));
 
@@ -1983,7 +2096,7 @@ function lampLightAt(x, z) {
   const nearest = Math.round((60 - z) / 13);
   for (let i = Math.max(0, nearest - 1); i <= Math.min(LAMPS.length - 1, nearest + 1); i++) {
     const lamp = LAMPS[i];
-    pool(offsetToX(Math.sign(lamp.offset) * 18, lamp.z), lamp.z, 8, 0.75);
+    pool(offsetToX(Math.sign(lamp.offset) * (18 + EXTRA), lamp.z), lamp.z, 8, 0.75);
   }
   for (const item of COURSE) {
     const spot = spotOn(item, item.length * 0.4, 0);
@@ -2431,6 +2544,7 @@ function makeWeather(THREE, { scene, sky, sunlight, skylight }) {
 
 // Soft glowing dots, such as the halos around the lamps at night.
 function addHalos(THREE, scene, spots, size, strength) {
+  if (!spots.length) return;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
   const paint = canvas.getContext('2d');
@@ -2702,9 +2816,11 @@ function addFinishLine(THREE, scene) {
 
   const line = makePicture(1024, 102, (paint) => checks(paint, 0, 0, 31, 3, 34));
   const strip = new THREE.Mesh(
-    new THREE.PlaneGeometry(30, 3).rotateX(-Math.PI / 2 - Math.atan(SLOPE)),
+    new THREE.PlaneGeometry(30 + EXTRA * 2, 3).rotateX(-Math.PI / 2 - Math.atan(SLOPE)),
     new THREE.MeshLambertMaterial({ map: line.texture, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   );
+  line.texture.wrapS = THREE.RepeatWrapping;
+  line.texture.repeat.x = 1 + EXTRA / 15;
   strip.position.y = 0.05;
   strip.receiveShadow = true;
   gate.add(strip);
@@ -2735,7 +2851,8 @@ function addFinishLine(THREE, scene) {
   };
   add(new THREE.BoxGeometry(33.6, 2.6, 0.2), [metal, metal, metal, metal, cloth, cloth], 0, 8.2);
   add(new THREE.BoxGeometry(33.8, 0.25, 0.5), snow, 0, 9.62);
-  for (const x of [-16.9, 16.9]) add(new THREE.CylinderGeometry(0.18, 0.22, 11, 12), metal, x, 4.3);
+  if (EXTRA) add(new THREE.BoxGeometry(34 + EXTRA * 2, 0.3, 0.3), metal, 0, 9.3);
+  for (const x of [-16.9 - EXTRA, 16.9 + EXTRA]) add(new THREE.CylinderGeometry(0.18, 0.22, 11, 12), metal, x, 4.3);
 }
 
 // Faint lines across the snow, so you can feel how fast you're going.
@@ -2777,8 +2894,8 @@ function makeSnowLines(THREE) {
 function addSnow(THREE, scene) {
   // A grid that bends with the street, with smaller squares near the middle.
   const across = [];
-  for (let offset = 0; offset < 24; offset += 1) across.push(offset);
-  for (let offset = 24; offset < 62; offset += 4) across.push(offset);
+  for (let offset = 0; offset < 24 + EXTRA; offset += 1) across.push(offset);
+  for (let offset = 24 + EXTRA; offset < 62; offset += 4) across.push(offset);
   for (let offset = 62; offset <= 230; offset += 7) across.push(offset);
   const offsets = [...across.slice(1).map((offset) => -offset).reverse(), ...across];
   const top = 100, rows = (COURSE_LENGTH + 550) / 2;
@@ -2792,7 +2909,7 @@ function addSnow(THREE, scene) {
       const x = offsetToX(offset, z);
       spots.push(x, baseHeight(x, z), z);
       pictureSpots.push(x / 24, z / 24);
-      color.copy(streetColor).lerp(snowColor, smooth(13.5, 16.5, Math.abs(offset)));
+      color.copy(streetColor).lerp(snowColor, smooth(13.5, 16.5, Math.abs(offset) - EXTRA));
       colors.push(color.r, color.g, color.b);
       lampLight.push(...lightColourAt(x, z));
       if (row < rows && i < offsets.length - 1) {
@@ -2830,6 +2947,7 @@ function addSnow(THREE, scene) {
 // Draws many copies of something made from a few parts, which is much faster
 // than adding every copy on its own.
 function addCopies(THREE, scene, parts, places, colors) {
+  if (!places.length) return;
   for (const { shape, material, tinted } of parts) {
     const mesh = new THREE.InstancedMesh(shape, material, places.length);
     places.forEach((place, i) => {
@@ -3139,7 +3257,7 @@ function addTown(THREE, scene) {
   for (const row of MAP.rows) {
     const choices = kinds.filter((kind) => !!kind.far === !!row.far);
     for (const sign of [-1, 1]) {
-      let z = 85, last = -1;
+      let z = row.start ?? 85, last = -1;
       while (z > -COURSE_LENGTH - 380) {
         let pick = Math.floor(random() * choices.length);
         if (pick === last) pick = (pick + 1) % choices.length;
@@ -3185,7 +3303,7 @@ function addTown(THREE, scene) {
   for (const { z, offset } of LAMPS) {
     const sign = Math.sign(offset);
     lamps.push(standing(offset, z));
-    if (random() < 0.6) {
+    if (MAP.cars.length && random() < 0.6) {
       cars.push(alongStreet(-sign * 18.4, z + random() * 4, -0.05));
       carColors.push(new THREE.Color(carPaints[Math.floor(random() * carPaints.length)]));
     }
@@ -3254,6 +3372,107 @@ function addTown(THREE, scene) {
   return treeSpots;
 }
 
+// ---------- The lifts ----------
+// Builds the rope tow and the chairlift. Returns a function that keeps them moving.
+function addLifts(THREE, scene) {
+  if (!MAP.tow) return () => {};
+  const paint = (color) => new THREE.MeshLambertMaterial({ color });
+  const dark = paint('#2b2e35'), steel = paint('#7d8792'), wood = paint('#7a5236'), snow = paint('#f1f6fb'), yellow = paint('#f0b429');
+  const rubber = paint('#d8452e');
+  const block = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const bottom = -COURSE_LENGTH - 30;
+  // A spot beside the hill. high is how far it is above the snow.
+  const place = (offset, z, high) => {
+    const x = offsetToX(offset, z);
+    return new THREE.Vector3(x, baseHeight(x, z) + high, z);
+  };
+  const upright = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+  const standing = (offset, z, high = 0) => new THREE.Matrix4().compose(
+    place(offset, z, high), new THREE.Quaternion().setFromAxisAngle(upright, -streetAngle(z)), one);
+  const cable = (offset, high, thick, top) => {
+    const points = [];
+    for (let z = top; z >= bottom; z -= 12) points.push(place(offset, z, high));
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), points.length * 2, thick, 6), dark);
+    mesh.castShadow = true;
+    scene.add(mesh);
+  };
+  const everyFew = (from, gap, make) => {
+    const spots = [];
+    for (let z = from; z > bottom; z -= gap) spots.push(make(z));
+    return spots;
+  };
+
+  // The rope tow: one rope goes up at hand height, and comes back down over the poles.
+  const tow = MAP.tow, top = TOW_TOP + 6;
+  cable(tow, 1.05, 0.035, top);
+  cable(tow - 1.5, 3, 0.03, top);
+  addCopies(THREE, scene, [
+    { shape: new THREE.CylinderGeometry(0.09, 0.11, 4, 8).translate(0, 1.4, 0), material: wood },
+    { shape: block(0.9, 0.12, 0.12, 0.4, 3.2, 0), material: wood },
+    { shape: new THREE.CylinderGeometry(0.22, 0.22, 0.1, 14).rotateZ(Math.PI / 2).translate(0.5, 2.95, 0), material: steel },
+  ], everyFew(top - 10, 28, (z) => standing(tow - 2, z)));
+  // A little hut with a big wheel at each end.
+  addCopies(THREE, scene, [
+    { shape: block(3, 3, 3, -1.2, 1.2, 0), material: wood },
+    { shape: block(3.6, 0.35, 3.6, -1.2, 2.85, 0), material: snow },
+    { shape: block(1.1, 1, 0.1, -1.2, 1.8, 1.5), material: yellow },
+    { shape: block(1.1, 1, 0.1, -1.2, 1.8, -1.5), material: yellow },
+    { shape: new THREE.CylinderGeometry(0.9, 0.9, 0.16, 24).translate(0.4, 2.2, 0), material: rubber },
+  ], [standing(tow - 1.2, top + 1.5), standing(tow - 1.2, bottom - 1.5)]);
+
+  // The chairlift, which is only for looks.
+  const chairs = MAP.chairlift, HIGH = 9, WIDE = 2;
+  for (const side of [-1, 1]) cable(chairs + side * WIDE, HIGH, 0.045, 30);
+  addCopies(THREE, scene, [
+    { shape: new THREE.CylinderGeometry(0.22, 0.34, HIGH + 2, 12).translate(0, HIGH / 2 - 0.8, 0), material: steel },
+    { shape: block(WIDE * 2 + 0.8, 0.28, 0.3, 0, HIGH + 0.25, 0), material: steel },
+    { shape: block(0.5, 0.2, 1.6, -WIDE, HIGH + 0.02, 0), material: dark },
+    { shape: block(0.5, 0.2, 1.6, WIDE, HIGH + 0.02, 0), material: dark },
+  ], everyFew(20, 48, (z) => standing(chairs, z)));
+  addCopies(THREE, scene, [
+    { shape: block(8, 4.5, 8, 0, 2, 0), material: wood },
+    { shape: block(8.8, 0.5, 8.8, 0, 4.5, 0), material: snow },
+    { shape: block(6, 1.6, 0.1, 0, 2.6, 4), material: yellow },
+    { shape: block(6, 1.6, 0.1, 0, 2.6, -4), material: yellow },
+  ], [standing(chairs, 34), standing(chairs, bottom - 4)]);
+
+  // Things that travel along a cable: parts are drawn at every spot, and moved each frame.
+  const travellers = (parts, gap, offset, high, from, speed) => {
+    const long = from - bottom, count = Math.floor(long / gap);
+    const meshes = parts.map(({ shape, material }) => {
+      const mesh = new THREE.InstancedMesh(shape, material, count);
+      mesh.frustumCulled = false;
+      mesh.castShadow = true;
+      scene.add(mesh);
+      return mesh;
+    });
+    return (time) => {
+      for (let i = 0; i < count; i++) {
+        const gone = (((i * long / count + time * speed) % long) + long) % long;
+        const spot = standing(offset, bottom + gone, high);
+        for (const mesh of meshes) mesh.setMatrixAt(i, spot);
+      }
+      for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
+    };
+  };
+  const handles = [{ shape: new THREE.CapsuleGeometry(0.06, 0.5, 4, 8).rotateX(Math.PI / 2), material: rubber }];
+  const chair = [
+    { shape: block(0.07, 2.2, 0.07, 0, -1.1, 0), material: dark },
+    { shape: block(1.9, 0.1, 0.55, 0, -2.2, 0), material: rubber },
+    { shape: block(1.9, 0.6, 0.08, 0, -1.85, 0.28), material: rubber },
+  ];
+  const moving = [
+    travellers(handles, 9, tow, 1.05, top, TOW_SPEED),
+    travellers(chair, 18, chairs - WIDE, HIGH, 30, 4),
+    travellers(chair, 18, chairs + WIDE, HIGH, 30, -4),
+  ];
+  let time = 0;
+  return (dt) => {
+    time += dt;
+    for (const move of moving) move(time);
+  };
+}
+
 function addTrees(THREE, scene, townSpots) {
   const COUNT = MAP.trees;  // trees on the hillsides behind the town
   const random = makeRandom(42);
@@ -3284,7 +3503,7 @@ function addTrees(THREE, scene, townSpots) {
     const inTown = townSpots[i - COUNT];  // trees in the gaps between buildings
     const side = random() < 0.5 ? -1 : 1;
     const z = inTown ? inTown.z : 90 - random() * (COURSE_LENGTH + 520);
-    const x = offsetToX(inTown ? inTown.offset : side * (66 + Math.pow(random(), 1.2) * 130), z);
+    const x = offsetToX(inTown ? inTown.offset : side * ((z < -COURSE_LENGTH - 20 ? 66 : MAP.treeLine || 66) + Math.pow(random(), 1.2) * 130), z);
     const size = 0.8 + random() * 1.1;
     spots.push(new THREE.Matrix4().compose(
       new THREE.Vector3(x, groundHeight(x, z) - 0.3, z),
@@ -3470,7 +3689,7 @@ function makeRestartKey(restart) {
 
 // ---------- The menu ----------
 // A little picture of a map for its button.
-function drawMapPicture(canvas, { night, buildings }) {
+function drawMapPicture(canvas, { night, tow, buildings }) {
   const c = canvas.getContext('2d'), random = makeRandom(9), { width, height } = canvas;
   const sky = c.createLinearGradient(0, 0, 0, height);
   sky.addColorStop(0, night ? '#10153c' : '#4a86bf');
@@ -3483,7 +3702,17 @@ function drawMapPicture(canvas, { night, buildings }) {
   c.fill();
   // Buildings on both sides, getting smaller towards the middle.
   const near = buildings.filter((kind) => !kind.far);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; tow && i < 60; i++) {  // the park has trees instead
+    const size = 0.5 + i / 60, side = i % 2 ? 1 : -1;
+    const x = width / 2 + side * (20 + i * 1.6 + random() * 60), y = height * (0.6 + i * 0.004);
+    for (const [colour, lift, wide] of [['#33523f', 0, 11], ['#4a6b56', 13, 8], ['#f4f8fc', 22, 4.5]]) {
+      c.fillStyle = colour;
+      c.beginPath();
+      for (const [dx, dy] of [[-wide, -lift], [wide, -lift], [0, -lift - 22]]) c.lineTo(x + dx * size, y + dy * size);
+      c.fill();
+    }
+  }
+  for (let i = 0; i < (tow ? 0 : 5); i++) {
     for (const side of [-1, 1]) {
       const size = 0.4 + i * 0.22, wide = 50 * size, kind = near[(i * 2 + (side > 0 ? 1 : 0)) % near.length];
       const tall = kind.floors * (night ? 13 : 17) * size, middle = width / 2 + side * (24 + i * i * 4.5 + i * 18);
@@ -3510,6 +3739,18 @@ function drawMapPicture(canvas, { night, buildings }) {
   c.beginPath();
   for (const [x, y] of [[0.46, 0.58], [0.54, 0.58], [1.1, 1], [-0.1, 1]]) c.lineTo(x * width, y * height);
   c.fill();
+  if (!tow) return;
+  for (const [colour, points] of [  // a big jump, a rail and the rope tow
+    ['#c9d6e4', [[0.56, 0.9], [0.6, 0.7], [0.76, 0.7], [0.84, 0.9]]],
+    ['#c4472f', [[0.595, 0.69], [0.765, 0.69], [0.77, 0.72], [0.59, 0.72]]],
+    ['#b23a55', [[0.3, 0.92], [0.44, 0.68], [0.455, 0.68], [0.325, 0.92]]],
+    ['#2b2e35', [[0.06, 0.94], [0.455, 0.585], [0.46, 0.59], [0.075, 0.95]]],
+  ]) {
+    c.fillStyle = colour;
+    c.beginPath();
+    for (const [x, y] of points) c.lineTo(x * width, y * height);
+    c.fill();
+  }
 }
 
 // Opens with P, the Menu button, or a moment after you finish. wear puts an outfit on the
@@ -3752,6 +3993,8 @@ function start(THREE) {
   addTrees(THREE, scene, townTrees);
   addCourse(THREE, scene);
   addFinishLine(THREE, scene);
+  const moveLifts = addLifts(THREE, scene);
+  moveLifts(0);
 
   const showWeather = makeWeather(THREE, { scene, sky, sunlight, skylight });
 
@@ -3776,7 +4019,7 @@ function start(THREE) {
     let x = view.x - Math.sin(angle) * 6;
     // Keep the camera over the street, so it never ends up inside a building.
     const offset = streetOffset(x, z);
-    if (Math.abs(offset) > 19) x = offsetToX(Math.sign(offset) * 19, z);
+    if (Math.abs(offset) > 19 + EXTRA) x = offsetToX(Math.sign(offset) * (19 + EXTRA), z);
     cameraSpot.set(x, Math.max(baseHeight(x, z) + 3.2 + lift * 0.7, groundHeight(x, z) + 1.5), z);
     camera.position.lerp(cameraSpot, 1 - Math.exp(-9 * dt));
     const lookX = view.x + Math.sin(angle) * 8, lookZ = view.z - Math.cos(angle) * 8;
@@ -3862,6 +4105,20 @@ function start(THREE) {
     renderer.render(scene, camera);
   }
 
+  // The button for the rope tow, which only shows up when you can use it.
+  const ropeButton = document.getElementById('rope');
+  ropeButton.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    keys.KeyE = true;
+  });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { keys.KeyE = false; });
+  function showRope(rider) {
+    const words = canGrabRope(rider) ? 'Grab the rope' : rider.towing === 1 && rider.z > -COURSE_LENGTH + 15 ? 'Let go' : '';
+    ropeButton.classList.toggle('shown', !!words);
+    const label = words && (usingTouch() ? words : `${words} (E)`);
+    if (label && ropeButton.textContent !== label) ropeButton.textContent = label;
+  }
+
   renderer.setAnimationLoop((now) => {
     const dt = lastTime === null ? 0 : Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
@@ -3879,6 +4136,7 @@ function start(THREE) {
       moveRider(rider, keys, STEP);
       // Landing resets the flip and spin counts, so don't draw that as a sudden spin.
       // Getting up after a fall resets them too.
+      if (rider.towing === 1 && !before.towing) clearTricks();  // the rope starts a new run
       if (before.mode !== rider.mode && (before.mode === 'air' || before.mode === 'crash')) before = { ...rider };
       waiting -= STEP;
     }
@@ -3890,6 +4148,8 @@ function start(THREE) {
         view[name] = before[name] + (rider[name] - before[name]) * (waiting / STEP);
       }
     }
+    moveLifts(dt);
+    showRope(rider);
     showRider(view);
     followRider(view, dt);
     moveSunlight(view);
