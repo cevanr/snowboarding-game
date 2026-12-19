@@ -1028,8 +1028,8 @@ function loosenUp(rider, dt) {
     const flipping = Math.min(1, Math.abs(rider.flipRate) / FLIP_SPEED);
     const floating = 0.75 + rider.style * 0.2;
     bend = rider.airTime < 0.12 ? 0 : landingSoon ? 0.12 : floating + (1 - floating) * flipping;
-    arms = Math.max(-0.35, Math.min(0.9, falling / 9)) * (1 - flipping) - flipping * 0.4;
-    sway = rider.style * 0.9 * (1 - flipping) + wave(4) * 0.15;
+    arms = Math.max(-0.35, Math.min(0.9, falling / 9)) * (1 - flipping) - flipping * 0.4 + wave(6.5) * 0.18;
+    sway = rider.style * 0.9 * (1 - flipping) + wave(4.5) * 0.35;
   } else if (rider.mode === 'rail') {
     // Stay low and balance.
     bend = 0.5 + wave(3.7) * 0.08;
@@ -1042,17 +1042,17 @@ function loosenUp(rider, dt) {
   } else {
     // Ride the bumps, and sink into turns and stops.
     const fast = Math.min(1, Math.abs(rider.speed) / 20);
-    bend = 0.14 + steering * 0.4 + rider.skid * 0.45 + wave(7.3) * 0.05 * fast;
-    arms = steering * 0.35 + rider.skid * 0.5 + wave(3.1) * 0.08;
-    sway = wave(2.3) * 0.12 - steering * 0.2;
+    bend = 0.24 + steering * 0.5 + rider.skid * 0.45 + (wave(5.2) * 0.12 + wave(8.7) * 0.07) * fast;
+    arms = 0.1 + steering * 0.5 + rider.skid * 0.6 + wave(3.4) * 0.2 + wave(5.9) * 0.14 * fast;
+    sway = wave(2.6) * 0.35 + wave(4.4) * 0.2 * fast - rider.turn * 0.6;
   }
   const spring = (name, target, stiffness, drag) => {
     rider[`${name}Rate`] += ((target - rider[name]) * stiffness - rider[`${name}Rate`] * drag) * dt;
     rider[name] += rider[`${name}Rate`] * dt;
   };
-  spring('bend', bend + rider.squash * 0.9, 170, 17);
-  spring('arms', arms, 75, 8);
-  spring('sway', sway, 60, 8);
+  spring('bend', bend + rider.squash * 0.9, 170, 14);
+  spring('arms', arms, 75, 6);
+  spring('sway', sway, 60, 6);
 }
 
 // None of this changes where you go, only how the rider looks.
@@ -1242,9 +1242,9 @@ function addRider(THREE, scene) {
     // Grabbing: pull the board up, crouch, and fold over towards the hand that's reaching.
     const back = rider.backReach, front = rider.frontReach, grabbing = Math.max(back, front);
     const onlyFront = front * (1 - back), free = 1 - grabbing;
-    const bend = Math.max(0, Math.min(1, rider.bend)), shifty = rider.style * rider.aloft * bend * (1 - tight) * free;
+    const bend = Math.max(0, Math.min(1, rider.bend)), shifty = rider.style * rider.aloft * bend * (1 - tight * 0.6) * (1 - grabbing * 0.3);
     torso.turning.rotation.set(
-      -onlyFront * 1.05 + rider.sway * 0.35 * free,
+      -onlyFront * 1.05 + rider.sway * 0.4 * (1 - grabbing * 0.5),
       -rider.twist * 0.55 * (1 - grabbing * 0.6) - shifty * 0.5,
       onlyFront * 0.3 - back * 0.95 - bend * 0.5 * free
     );
