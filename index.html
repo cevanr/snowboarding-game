@@ -47,6 +47,7 @@
   }
   #finish.shown { opacity: 1; transform: translateX(-50%) rotate(-3deg); }
   #finish .final { display: block; font-size: 0.55em; }
+  #finish .best { display: block; font-size: 0.45em; }
   #finish .hint { display: block; font-size: 0.36em; }
   #restart {
     position: fixed; left: 50%; bottom: 12%; pointer-events: none; visibility: hidden;
@@ -88,6 +89,9 @@
     }
     .paint .letter { margin-right: 0.03em; }
     #finish .hint { font-size: 0.42em; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    .touch #finish { top: 2%; font-size: 13vh; }  /* keep the rider in view */
   }
   @media (orientation: portrait) {
     .touch #tricks { left: 18px; bottom: calc(176px + env(safe-area-inset-bottom)); }  /* above the stick */
@@ -1634,6 +1638,24 @@ function addDrips(label) {
   }
 }
 
+// The best score is kept in this browser, so it's still there next time you play.
+// If the browser won't allow saving, it's only remembered until the page closes.
+const BEST_KEY = 'snowboarding-best-score';
+let bestScore = 0;
+try {
+  bestScore = Number(localStorage.getItem(BEST_KEY)) || 0;
+} catch (error) { /* saving is turned off */ }
+
+// Returns true if this score beats the old best.
+function saveBest(score) {
+  if (score <= bestScore) return false;
+  bestScore = score;
+  try {
+    localStorage.setItem(BEST_KEY, String(score));
+  } catch (error) { /* saving is turned off */ }
+  return true;
+}
+
 function makeTrickLabels() {
   const box = document.getElementById('tricks'), total = document.getElementById('score');
   const doing = box.querySelector('.doing');  // the trick happening right now
@@ -1685,6 +1707,8 @@ function makeTrickLabels() {
     if (rider.finished && !finish.hasChildNodes()) {
       paintWords(finish, '', 'Finish!');
       paintWords(finish, 'final', `Final score ${rider.score.toLocaleString('en-US')}`);
+      const isBest = saveBest(rider.score);
+      paintWords(finish, 'best', isBest ? 'New best score!' : `Best score ${bestScore.toLocaleString('en-US')}`);
       paintWords(finish, 'hint', usingTouch() ? 'Hold restart to ride again' : 'Hold R to ride again');
       addDrips(finish);
     }
