@@ -130,6 +130,14 @@
     padding: 7px 2px; border: 0; border-radius: 10px; cursor: pointer; background: #dbe5f4; color: #17305f;
     font: 600 14px system-ui, sans-serif;
   }
+  #editor .maps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+  #editor .maps button {
+    padding: 0 0 8px; overflow: hidden; border: 0; border-radius: 12px; cursor: pointer; background: #fff; color: #17305f;
+    box-shadow: 0 0 0 1px rgba(23, 48, 95, 0.4); font: 600 13px system-ui, sans-serif;
+  }
+  #editor .maps .chosen { box-shadow: 0 0 0 3px #17305f; }
+  #editor .maps canvas { display: block; width: 100%; cursor: pointer; }
+  #editor .maps b { display: block; margin: 7px 0 2px; font: 19px 'Painted', 'Marker Felt', cursive; }
   #editor .hats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
   #parts button[aria-pressed="true"], #editor .hats button[aria-pressed="true"] { background: #17305f; color: #fff; }
   #editor { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; padding: 4px; }
@@ -213,25 +221,166 @@ function showMessage(text) {
   box.style.display = 'grid';
 }
 
+// ---------- The maps ----------
+// Pick one in the menu. Every map has these:
+// length: how far down the hill the finish is, in metres.
+// straights: the turns. Each straight part says where it starts and ends (metres down the
+//   hill) and which way it points in degrees: + is right and - is left. The street bends
+//   smoothly from one to the next.
+// course: the jumps and rails.
+//   Move things around by changing these numbers (all in metres).
+//   down is how far down the hill it starts, and side is left (-) or right (+) of the middle.
+//   Jumps:  jump, kicker (small and steep), tabletop (flat on top), gap (clear the hole and
+//           land on the far side), rollers (a row of bumps)
+//   Rails:  handrail (over stairs), rail, double (two bars), kink (changes angle twice),
+//           rainbow (an arch), log
+//   Boxes:  ledge (concrete), box (wide and easy), peak (up one side and down the other)
+// daylight: how the light changes on the way down (explained in Day to night).
+// rows: lines of buildings. front is how far from the middle of the street they stand, and
+//   gap is how often one is missing. far rows use the buildings marked far.
+// strings: where strings of lights hang over the street. hills and trees are behind the town.
+const MAPS = {
+  town: {
+    name: 'Winter town',
+    length: 1100,
+    straights: [
+      { from: -200, to: 170,  angle: 0 },
+      { from: 210,  to: 350,  angle: 34 },
+      { from: 395,  to: 540,  angle: -32 },
+      { from: 590,  to: 730,  angle: 38 },
+      { from: 785,  to: 905,  angle: -36 },
+      { from: 945,  to: 9999, angle: 0 },
+    ],
+    course: [
+      { type: 'rollers',  down: 30,  side: 9,  length: 36, width: 9,  height: 0.8 },
+      { type: 'tabletop', down: 80,  side: -10.3, length: 38, width: 8, height: 2 },
+      { type: 'kicker',   down: 92,  side: 10.5, length: 7, width: 6, height: 2.1 },
+      { type: 'box',      down: 142, side: 5,  length: 18, height: 0.6 },
+      { type: 'rainbow',  down: 234, side: -8, length: 18, height: 0.6 },
+      { type: 'gap',      down: 280, side: -10, length: 10, width: 8, height: 2.2 },
+      { type: 'double',   down: 415, side: 0,  length: 24, height: 0.8 },
+      { type: 'log',      down: 500, side: 11, length: 16, height: 0.5 },
+      { type: 'kink',     down: 608, side: -6, length: 30, height: 0.9 },
+      { type: 'kicker',   down: 664, side: 10.5, length: 7, width: 6, height: 2.1 },
+      { type: 'peak',     down: 848, side: 0,  length: 18, height: 0.6 },
+      { type: 'jump',     down: 85,  side: 0,  length: 11, width: 12, height: 2 },
+      { type: 'handrail', down: 232, side: 0,  length: 24, height: 0.8 },
+      { type: 'jump',     down: 282, side: 2,  length: 13, width: 13, height: 2.6 },
+      { type: 'ledge',    down: 415, side: -6, length: 24, height: 0.7 },
+      { type: 'rail',     down: 415, side: 6,  length: 26, height: 1 },
+      { type: 'jump',     down: 468, side: 0,  length: 14, width: 14, height: 3 },
+      { type: 'handrail', down: 612, side: 3,  length: 26, height: 0.9 },
+      { type: 'jump',     down: 662, side: -2, length: 12, width: 13, height: 2.4 },
+      { type: 'ledge',    down: 815, side: -5, length: 28, height: 0.7 },
+      { type: 'handrail', down: 835, side: 5,  length: 28, height: 0.9 },
+      { type: 'jump',     down: 990, side: 0,  length: 15, width: 16, height: 3.4 },
+    ],
+    daylight: [
+      { at: 0.22, top: '#4a86bf', horizon: '#d9e6f0', tint: '#ffffff', sunColor: '#ffedd0', sun: 1,    light: 1,    sky: '#d3e4f5', ground: '#b4c4d8', lamps: 0,    stars: 0 },
+      { at: 0.5,  top: '#5a6aa8', horizon: '#f5ae7c', tint: '#dcb7a6', sunColor: '#ff9a58', sun: 0.85, light: 0.74, sky: '#e6c3c6', ground: '#b09ab0', lamps: 0.45, stars: 0 },
+      { at: 0.68, top: '#283264', horizon: '#8d6c92', tint: '#706a8c', sunColor: '#b987b8', sun: 0.25, light: 0.5,  sky: '#9c97cc', ground: '#6d6a94', lamps: 0.9,  stars: 0.3 },
+      { at: 0.86, top: '#0a1230', horizon: '#263459', tint: '#333e5e', sunColor: '#9db8ff', sun: 0.24, light: 0.36, sky: '#7f97d6', ground: '#4b5b8c', lamps: 1,    stars: 1 },
+    ],
+    buildings: [
+      { width: 10, depth: 11, floors: 3, style: 'brick', color: '#86493b', roof: 'flat',  awning: '#2f5d50' },
+      { width: 9,  depth: 11, floors: 2, style: 'wood',  color: '#53707f', roof: 'point', awning: '#a33b32' },
+      { width: 12, depth: 12, floors: 4, style: 'brick', color: '#6b4038', roof: 'flat',  awning: '#c28a2e' },
+      { width: 9,  depth: 10, floors: 3, style: 'plain', color: '#c2a574', roof: 'point', awning: '#3a4a78' },
+      { width: 11, depth: 12, floors: 2, style: 'wood',  color: '#7c3b33', roof: 'point', awning: '#e0d6c2' },
+      { width: 10, depth: 11, floors: 4, style: 'plain', color: '#8f9aa0', roof: 'flat',  awning: '#7b2f3d' },
+      { width: 9,  depth: 11, floors: 3, style: 'wood',  color: '#76866a', roof: 'point', awning: '#b5652f' },
+      { width: 12, depth: 12, floors: 3, style: 'brick', color: '#9a604a', roof: 'flat',  awning: '#35506b' },
+    ],
+    rows: [{ front: 22.5, gap: 0.14 }, { front: 43, gap: 0.35 }],
+    strings: [20, 180, 200, 365, 385, 555, 575, 750, 770, 920, 935],
+    cars: ['#a8322d', '#2f4f74', '#3b3f45', '#c9ccd0', '#46684f', '#c08a35'],
+    hills: 1, trees: 900,
+  },
+  city: {
+    name: 'Big city',
+    length: 1160,
+    straights: [
+      { from: -200, to: 150,  angle: 0 },
+      { from: 192,  to: 330,  angle: -38 },
+      { from: 372,  to: 500,  angle: 0 },
+      { from: 542,  to: 680,  angle: 38 },
+      { from: 722,  to: 850,  angle: 0 },
+      { from: 888,  to: 985,  angle: -32 },
+      { from: 1022, to: 9999, angle: 0 },
+    ],
+    course: [
+      { type: 'ledge',    down: 34,  side: -6, length: 24, height: 0.7 },
+      { type: 'handrail', down: 34,  side: 5,  length: 26, height: 0.8 },
+      { type: 'jump',     down: 90,  side: 0,  length: 12, width: 12, height: 2.2 },
+      { type: 'kicker',   down: 93,  side: 10.5, length: 7, width: 6, height: 2.1 },
+      { type: 'box',      down: 206, side: -7, length: 20, height: 0.6 },
+      { type: 'double',   down: 206, side: 0,  length: 26, height: 0.8 },
+      { type: 'kink',     down: 206, side: 7,  length: 28, height: 0.9 },
+      { type: 'gap',      down: 268, side: -9.5, length: 10, width: 8, height: 2.2 },
+      { type: 'jump',     down: 268, side: 3,  length: 13, width: 13, height: 2.6 },
+      { type: 'handrail', down: 386, side: -4, length: 30, height: 0.9 },
+      { type: 'handrail', down: 386, side: 4,  length: 30, height: 0.9 },
+      { type: 'ledge',    down: 388, side: 10.5, length: 24, height: 0.7 },
+      { type: 'jump',     down: 446, side: 0,  length: 14, width: 14, height: 3 },
+      { type: 'rainbow',  down: 556, side: -7, length: 18, height: 0.6 },
+      { type: 'rail',     down: 556, side: 0,  length: 28, height: 1 },
+      { type: 'peak',     down: 556, side: 7,  length: 18, height: 0.6 },
+      { type: 'tabletop', down: 612, side: -9.8, length: 38, width: 8, height: 2 },
+      { type: 'jump',     down: 622, side: 1,  length: 12, width: 11, height: 2.4 },
+      { type: 'kicker',   down: 626, side: 11, length: 7,  width: 6, height: 2.1 },
+      { type: 'ledge',    down: 736, side: -6, length: 28, height: 0.7 },
+      { type: 'handrail', down: 738, side: 0,  length: 30, height: 0.9 },
+      { type: 'ledge',    down: 736, side: 6,  length: 28, height: 0.7 },
+      { type: 'jump',     down: 797, side: 0,  length: 13, width: 14, height: 2.8 },
+      { type: 'kink',     down: 898, side: -5, length: 30, height: 0.9 },
+      { type: 'handrail', down: 898, side: 5,  length: 28, height: 0.9 },
+      { type: 'jump',     down: 1050, side: 0, length: 15, width: 16, height: 3.4 },
+    ],
+    night: true,  // no sun at all
+    daylight: [
+      { at: 0, top: '#141a44', horizon: '#4a3a72', tint: '#5b5680', sunColor: '#a9b8ff', sun: 0.3,  light: 0.52, sky: '#9a98dc', ground: '#6a5c94', lamps: 1, stars: 0.6 },
+      { at: 1, top: '#080c24', horizon: '#33284f', tint: '#3f3c60', sunColor: '#9db8ff', sun: 0.26, light: 0.42, sky: '#8890d8', ground: '#574c86', lamps: 1, stars: 1 },
+    ],
+    // sign and shop are neon words, trim is a glowing edge, and screen is a big video screen.
+    buildings: [
+      { width: 14, depth: 14, floors: 9,  style: 'office', color: '#4a4f5c', sign: 'HOTEL',  neon: '#ff3d8b' },
+      { width: 12, depth: 13, floors: 6,  style: 'brick',  color: '#6b3b34', shop: 'RAMEN',  neon: '#ff7a2f' },
+      { width: 15, depth: 15, floors: 13, style: 'glass',  color: '#26344a', trim: '#39c8ff', neon: '#39c8ff' },
+      { width: 12, depth: 13, floors: 7,  style: 'brick',  color: '#57413c', sign: 'ARCADE', shop: 'PLAY', neon: '#a45cff' },
+      { width: 16, depth: 14, floors: 10, style: 'office', color: '#5b5560', screen: true, neon: '#2fe0b5' },
+      { width: 11, depth: 13, floors: 5,  style: 'brick',  color: '#7a4a3a', sign: 'PIZZA',  shop: 'OPEN LATE', neon: '#ff4438' },
+      { width: 14, depth: 14, floors: 15, style: 'glass',  color: '#2d2a44', trim: '#ff4fa8', shop: 'CAFE', neon: '#ff4fa8' },
+      { width: 13, depth: 13, floors: 8,  style: 'office', color: '#3f4a50', sign: 'MUSIC',  shop: 'RECORDS', neon: '#35d6ff' },
+      { width: 18, depth: 18, floors: 22, style: 'glass',  color: '#232b40', far: true },
+      { width: 22, depth: 20, floors: 16, style: 'office', color: '#3a3c4a', far: true },
+      { width: 16, depth: 16, floors: 30, style: 'glass',  color: '#2b2640', far: true, trim: '#7f6bff' },
+      { width: 20, depth: 18, floors: 19, style: 'office', color: '#443a44', far: true },
+    ],
+    rows: [{ front: 22.5, gap: 0.05 }, { front: 44, gap: 0.1 }, { front: 72, gap: 0.25, far: true }, { front: 115, gap: 0.3, far: true }],
+    strings: [16, 172, 352, 520, 702, 870, 1004],
+    cars: ['#e0a92a', '#e0a92a', '#2b2d33', '#c9ccd0', '#2f4f74', '#8f2a2a'],
+    hills: 0, trees: 0,
+  },
+};
+// The map comes from the end of the web address (?map=city), or else the last one you picked.
+const MAP_KEY = 'snowboarding-map';
+let mapName = 'town';
+try {
+  for (const name of [localStorage.getItem(MAP_KEY), new URLSearchParams(location.search).get('map')]) {
+    if (Object.hasOwn(MAPS, name)) mapName = name;
+  }
+} catch (error) { /* saving is turned off */ }
+const MAP = MAPS[mapName];
+
 // ---------- The mountain's shape ----------
 // The rider starts near z = 0 and travels down the street toward negative z.
-const COURSE_LENGTH = 1100;   // how far down the hill the finish is, in metres
+const COURSE_LENGTH = MAP.length;   // how far down the hill the finish is, in metres
 const SLOPE = 0.2;            // metres down for every metre along the street
 const STREET_HALF_WIDTH = 15; // the street is this wide on each side of the middle
 const EDGE = 16;              // the furthest you can ride from the middle
 
-// The turns. Each straight part says where it starts and ends (metres down the hill)
-// and which way it points in degrees: + is right and - is left.
-// The street bends smoothly from one to the next.
-const STRAIGHTS = [
-  { from: -200, to: 170,  angle: 0 },
-  { from: 210,  to: 350,  angle: 34 },
-  { from: 395,  to: 540,  angle: -32 },
-  { from: 590,  to: 730,  angle: 38 },
-  { from: 785,  to: 905,  angle: -36 },
-  { from: 945,  to: 9999, angle: 0 },
-];
 function streetAngleAt(down) {
+  const STRAIGHTS = MAP.straights;
   for (let i = 0; i < STRAIGHTS.length; i++) {
     const now = STRAIGHTS[i], next = STRAIGHTS[i + 1];
     if (down <= now.to || !next) return now.angle * Math.PI / 180;
@@ -284,8 +433,8 @@ function baseHeight(x, z) {
   const away = Math.abs(streetOffset(x, z));
   const curb = 0.6 * smooth(15, 18, away) * (1 - smooth(19.5, 22, away));  // shovelled snow
   const past = Math.max(0, away - 62);
-  const hillside = 34 * (1 - Math.exp(-past * past / 3000));               // behind the town
-  const lumps = smooth(62, 80, away) * Math.sin(x * 0.11 + z * 0.05) * Math.cos(z * 0.09) * 1.5;
+  const hillside = MAP.hills * 34 * (1 - Math.exp(-past * past / 3000));               // behind the town
+  const lumps = MAP.hills * smooth(62, 80, away) * Math.sin(x * 0.11 + z * 0.05) * Math.cos(z * 0.09) * 1.5;
   return -SLOPE * streetDistance(x, z) + curb + hillside + lumps;
 }
 
@@ -296,37 +445,7 @@ function slopeAlong(x, z, heading) {
 }
 
 // ---------- The course ----------
-// Move things around by changing these numbers (all in metres).
-// down is how far down the hill it starts, and side is left (-) or right (+) of the middle.
-// Jumps:  jump, kicker (small and steep), tabletop (flat on top), gap (clear the hole and
-//         land on the far side), rollers (a row of bumps)
-// Rails:  handrail (over stairs), rail, double (two bars), kink (changes angle twice),
-//         rainbow (an arch), log
-// Boxes:  ledge (concrete), box (wide and easy), peak (up one side and down the other)
-const COURSE = [
-  { type: 'rollers',  down: 30,  side: 9,  length: 36, width: 9,  height: 0.8 },
-  { type: 'tabletop', down: 80,  side: -10.3, length: 38, width: 8, height: 2 },
-  { type: 'kicker',   down: 92,  side: 10.5, length: 7, width: 6, height: 2.1 },
-  { type: 'box',      down: 142, side: 5,  length: 18, height: 0.6 },
-  { type: 'rainbow',  down: 234, side: -8, length: 18, height: 0.6 },
-  { type: 'gap',      down: 280, side: -10, length: 10, width: 8, height: 2.2 },
-  { type: 'double',   down: 415, side: 0,  length: 24, height: 0.8 },
-  { type: 'log',      down: 500, side: 11, length: 16, height: 0.5 },
-  { type: 'kink',     down: 608, side: -6, length: 30, height: 0.9 },
-  { type: 'kicker',   down: 664, side: 10.5, length: 7, width: 6, height: 2.1 },
-  { type: 'peak',     down: 848, side: 0,  length: 18, height: 0.6 },
-  { type: 'jump',     down: 85,  side: 0,  length: 11, width: 12, height: 2 },
-  { type: 'handrail', down: 232, side: 0,  length: 24, height: 0.8 },
-  { type: 'jump',     down: 282, side: 2,  length: 13, width: 13, height: 2.6 },
-  { type: 'ledge',    down: 415, side: -6, length: 24, height: 0.7 },
-  { type: 'rail',     down: 415, side: 6,  length: 26, height: 1 },
-  { type: 'jump',     down: 468, side: 0,  length: 14, width: 14, height: 3 },
-  { type: 'handrail', down: 612, side: 3,  length: 26, height: 0.9 },
-  { type: 'jump',     down: 662, side: -2, length: 12, width: 13, height: 2.4 },
-  { type: 'ledge',    down: 815, side: -5, length: 28, height: 0.7 },
-  { type: 'handrail', down: 835, side: 5,  length: 28, height: 0.9 },
-  { type: 'jump',     down: 990, side: 0,  length: 15, width: 16, height: 3.4 },
-].map((item) => {
+const COURSE = MAP.course.map((item) => {
   // Everything points the same way as the street does there.
   const z = -item.down, angle = streetAngle(z);
   return { ...item, z, x: offsetToX(item.side, z), angle, sin: Math.sin(angle), cos: Math.cos(angle) };
@@ -1831,12 +1950,7 @@ function weatherAt(time) {
 // The light changes as you ride down the hill. at is how far through the run you are, from
 // 0 at the top to 1 at the finish. tint colours the bad weather so storms get dark too,
 // and lamps is how strongly the town and course lights shine.
-const DAYLIGHT = [
-  { at: 0.22, top: '#4a86bf', horizon: '#d9e6f0', tint: '#ffffff', sunColor: '#ffedd0', sun: 1,    light: 1,    sky: '#d3e4f5', ground: '#b4c4d8', lamps: 0,    stars: 0 },
-  { at: 0.5,  top: '#5a6aa8', horizon: '#f5ae7c', tint: '#dcb7a6', sunColor: '#ff9a58', sun: 0.85, light: 0.74, sky: '#e6c3c6', ground: '#b09ab0', lamps: 0.45, stars: 0 },
-  { at: 0.68, top: '#283264', horizon: '#8d6c92', tint: '#706a8c', sunColor: '#b987b8', sun: 0.25, light: 0.5,  sky: '#9c97cc', ground: '#6d6a94', lamps: 0.9,  stars: 0.3 },
-  { at: 0.86, top: '#0a1230', horizon: '#263459', tint: '#333e5e', sunColor: '#9db8ff', sun: 0.24, light: 0.36, sky: '#7f97d6', ground: '#4b5b8c', lamps: 1,    stars: 1 },
-];
+const DAYLIGHT = MAP.daylight;
 function daylightAt(progress) {
   let i = 0;
   while (i < DAYLIGHT.length - 2 && progress > DAYLIGHT[i + 1].at) i++;
@@ -1877,6 +1991,20 @@ function lampLightAt(x, z) {
   }
   pool(streetX(-COURSE_LENGTH), -COURSE_LENGTH, 18, 0.6);
   return Math.min(1.1, light);
+}
+
+// In the city, neon signs shine their colours onto the snow on both sides of the street.
+const NEON = [[1, 0.12, 0.5], [0.08, 0.7, 1], [0.55, 0.22, 1], [1, 0.35, 0.1], [0.1, 0.85, 0.6]];
+function lightColourAt(x, z) {
+  const light = lampLightAt(x, z), colour = [0.95 * light, 0.66 * light, 0.38 * light];
+  if (!MAP.night) return colour;
+  const nearest = Math.round(-z / 17);
+  for (let i = nearest - 1; i <= nearest + 1; i++) {
+    const spotZ = -i * 17, spotX = offsetToX(i % 2 ? 17 : -17, spotZ);
+    const glow = 0.8 * Math.exp(-((x - spotX) ** 2 + (z - spotZ) ** 2) / 90);
+    NEON[Math.abs(i * 3) % NEON.length].forEach((part, j) => { colour[j] += part * glow; });
+  }
+  return colour;
 }
 
 // Snowflakes in a box that follows the camera. One that leaves on one side comes back on
@@ -2242,6 +2370,7 @@ function makeWeather(THREE, { scene, sky, sunlight, skylight }) {
   const cloudWhite = new THREE.Color('#ffffff'), cloudGrey = new THREE.Color('#b4bec8');
   const tint = new THREE.Color(), stormy = new THREE.Color(), glow = new THREE.Color();
   let time = 0, progress = 0;
+  sun.visible = !MAP.night;
 
   return function showWeather(dt, pixels, rider) {
     time += dt;
@@ -2665,7 +2794,7 @@ function addSnow(THREE, scene) {
       pictureSpots.push(x / 24, z / 24);
       color.copy(streetColor).lerp(snowColor, smooth(13.5, 16.5, Math.abs(offset)));
       colors.push(color.r, color.g, color.b);
-      lampLight.push(lampLightAt(x, z));
+      lampLight.push(...lightColourAt(x, z));
       if (row < rows && i < offsets.length - 1) {
         const a = row * offsets.length + i, b = a + offsets.length;
         triangles.push(a, a + 1, b, b, a + 1, b + 1);
@@ -2676,7 +2805,7 @@ function addSnow(THREE, scene) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(spots, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(pictureSpots, 2));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setAttribute('lampLight', new THREE.Float32BufferAttribute(lampLight, 1));
+  geometry.setAttribute('lampLight', new THREE.Float32BufferAttribute(lampLight, 3));
   geometry.setIndex(triangles);
   geometry.computeVertexNormals();
 
@@ -2687,11 +2816,11 @@ function addSnow(THREE, scene) {
   snow.material.onBeforeCompile = (shader) => {
     showTracksOn(shader);
     shader.uniforms.lampPower = lampPower;
-    shader.vertexShader = `attribute float lampLight;\nvarying float vLampLight;\n${shader.vertexShader}`
+    shader.vertexShader = `attribute vec3 lampLight;\nvarying vec3 vLampLight;\n${shader.vertexShader}`
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLampLight = lampLight;');
-    shader.fragmentShader = `uniform float lampPower;\nvarying float vLampLight;\n${shader.fragmentShader}`
+    shader.fragmentShader = `uniform float lampPower;\nvarying vec3 vLampLight;\n${shader.fragmentShader}`
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.95, 0.66, 0.38) * vLampLight * lampPower * 0.75;`);
+        totalEmissiveRadiance += diffuseColor.rgb * vLampLight * lampPower * 0.75;`);
   };
   snow.receiveShadow = true;
   scene.add(snow);
@@ -2785,17 +2914,133 @@ function paintWall(THREE, random, { width, floors, style, color, shop }) {
     }
   }
 
-  const toTexture = (canvas) => {
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    return texture;
-  };
+  return wallMaterial(THREE, wall, glow);
+}
+
+function toTexture(THREE, canvas) {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+function wallMaterial(THREE, wall, glow) {
   const material = new THREE.MeshLambertMaterial({
-    map: toTexture(wall), emissiveMap: toTexture(glow), emissive: '#ffffff', emissiveIntensity: 0.55,
+    map: toTexture(THREE, wall), emissiveMap: toTexture(THREE, glow), emissive: '#ffffff', emissiveIntensity: 0.55,
   });
   litWalls.push(material);
   return material;
+}
+
+// Paints a wall of a tall city building, measured in metres. Returns it like paintWall does.
+function paintTower(THREE, random, { width, floors, style, color, neon, shop }) {
+  const METRE = floors > 11 ? 12 : 20, FLOOR = 3.2, high = floors * FLOOR;
+  const wall = document.createElement('canvas'), glow = document.createElement('canvas');
+  wall.width = glow.width = width * METRE;
+  wall.height = glow.height = Math.round(high * METRE);
+  const w = wall.getContext('2d'), g = glow.getContext('2d');
+  for (const [c, back] of [[w, color], [g, '#000']]) {
+    c.scale(METRE, METRE);
+    c.fillStyle = back;
+    c.fillRect(0, 0, width, high);
+  }
+  // How far apart the windows are, how big they are, and how often one is lit.
+  const { step, wide, tall, lit } = {
+    glass: { step: 1.5, wide: 1.36, tall: 2.7, lit: 0.36 },
+    office: { step: 2, wide: 1.8, tall: 1.6, lit: 0.42 },
+    brick: { step: 2.6, wide: 1.2, tall: 1.8, lit: 0.5 },
+  }[style];
+  if (style === 'brick') {
+    for (let i = 0; i < 900; i++) {
+      w.fillStyle = `rgba(0, 0, 0, ${random() * 0.22})`;
+      w.fillRect(Math.floor(random() * width * 2) / 2, Math.floor(random() * high * 4) / 4, 0.48, 0.22);
+    }
+  }
+  const columns = Math.floor(width / step), edge = (width - columns * step) / 2;
+  for (let floor = 0; floor < floors; floor++) {
+    const y = high - (floor + 1) * FLOOR;
+    if (floor === 0 && shop) {
+      const light = w.createLinearGradient(0, y, 0, high);
+      light.addColorStop(0, '#fff1d8');
+      light.addColorStop(1, neon);
+      for (const c of [w, g]) {
+        c.fillStyle = light;
+        c.fillRect(0.6, y + 0.8, width / 2 - 1.5, 1.9);
+        c.fillRect(width / 2 + 0.9, y + 0.8, width / 2 - 1.5, 1.9);
+      }
+      w.fillStyle = '#15171d';
+      w.fillRect(width / 2 - 0.7, y + 0.7, 1.4, 2.5);
+      continue;
+    }
+    const quiet = random() < 0.2 ? 0.12 : 1;  // everyone has gone home on some floors
+    for (let i = 0; i < columns; i++) {
+      const x = edge + i * step + (step - wide) / 2, top = y + (FLOOR - tall) / 2;
+      const on = random() < lit * quiet, pick = random();
+      w.fillStyle = on ? (pick < 0.6 ? '#ffd493' : pick < 0.9 ? '#cfe6ff' : '#ffb0dc') : style === 'glass' ? '#34496a' : '#1d2532';
+      w.fillRect(x, top, wide, tall);
+      if (!on) continue;
+      g.fillStyle = pick < 0.6 ? '#f0a850' : pick < 0.9 ? '#88b4e8' : '#e070b0';
+      g.fillRect(x, top, wide, tall);
+    }
+  }
+  return wallMaterial(THREE, wall, glow);
+}
+
+// A glowing neon sign. Tall ones have their letters stacked on top of each other.
+function makeNeonSign(THREE, words, color, wide, high) {
+  const canvas = document.createElement('canvas');
+  canvas.width = wide * 64;
+  canvas.height = high * 64;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#12131c';
+  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.strokeStyle = c.shadowColor = color;
+  c.shadowBlur = 14;
+  c.lineWidth = 5;
+  c.strokeRect(9, 9, canvas.width - 18, canvas.height - 18);
+  const stacked = high > wide, letters = stacked ? [...words] : [words];
+  const room = (canvas.height - 30) / letters.length;
+  c.font = `900 ${Math.min(room * 0.92, stacked ? canvas.width * 0.72 : room * 0.8)}px 'Arial Black', Arial, sans-serif`;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  letters.forEach((letter, i) => {
+    for (const [paint, blur] of [[color, 22], ['#fff4fb', 8]]) {  // a white tube with a coloured glow
+      c.fillStyle = paint;
+      c.shadowBlur = blur;
+      c.fillText(letter, canvas.width / 2, 15 + room * (i + 0.55), canvas.width - 34);
+    }
+  });
+  return new THREE.MeshBasicMaterial({ map: toTexture(THREE, canvas) });
+}
+
+// The picture on the big video screens: a mountain at sunset.
+function makeScreen(THREE) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 288;
+  const c = canvas.getContext('2d');
+  const sunset = c.createLinearGradient(0, 0, 0, 288);
+  sunset.addColorStop(0, '#4a2fb0');
+  sunset.addColorStop(0.6, '#ff5f9e');
+  sunset.addColorStop(1, '#ffc46b');
+  c.fillStyle = sunset;
+  c.fillRect(0, 0, 512, 288);
+  for (const [colour, points] of [
+    ['#3a2a78', [[0, 230], [120, 90], [200, 180], [320, 50], [512, 230]]],
+    ['#f6f2ff', [[84, 132], [120, 90], [154, 128], [128, 120], [110, 134]]],
+    ['#f6f2ff', [[268, 103], [320, 50], [374, 101], [336, 92], [312, 112], [292, 94]]],
+  ]) {
+    c.fillStyle = colour;
+    c.beginPath();
+    for (const point of points) c.lineTo(...point);
+    c.fill();
+  }
+  c.fillStyle = '#1b1440';
+  c.fillRect(0, 226, 512, 62);
+  c.fillStyle = '#ffffff';
+  c.font = "900 44px 'Arial Black', Arial, sans-serif";
+  c.textAlign = 'center';
+  c.fillText('RIDE ALL NIGHT', 256, 273, 480);
+  return new THREE.MeshBasicMaterial({ map: toTexture(THREE, canvas) });
 }
 
 function addTown(THREE, scene) {
@@ -2806,29 +3051,47 @@ function addTown(THREE, scene) {
     new THREE.BoxGeometry(w, h, d).rotateZ(tiltZ).rotateX(tiltX).translate(x, y, z);
 
   // ----- Buildings: the front faces the street, and y = 0 is the doorstep -----
-  const kinds = [
-    { width: 10, depth: 11, floors: 3, style: 'brick', color: '#86493b', roof: 'flat',  awning: '#2f5d50' },
-    { width: 9,  depth: 11, floors: 2, style: 'wood',  color: '#53707f', roof: 'point', awning: '#a33b32' },
-    { width: 12, depth: 12, floors: 4, style: 'brick', color: '#6b4038', roof: 'flat',  awning: '#c28a2e' },
-    { width: 9,  depth: 10, floors: 3, style: 'plain', color: '#c2a574', roof: 'point', awning: '#3a4a78' },
-    { width: 11, depth: 12, floors: 2, style: 'wood',  color: '#7c3b33', roof: 'point', awning: '#e0d6c2' },
-    { width: 10, depth: 11, floors: 4, style: 'plain', color: '#8f9aa0', roof: 'flat',  awning: '#7b2f3d' },
-    { width: 9,  depth: 11, floors: 3, style: 'wood',  color: '#76866a', roof: 'point', awning: '#b5652f' },
-    { width: 12, depth: 12, floors: 3, style: 'brick', color: '#9a604a', roof: 'flat',  awning: '#35506b' },
-  ];
+  const kinds = MAP.buildings.map((kind) => ({ ...kind }));
   for (const kind of kinds) {
     const { width: w, depth: d, floors, color } = kind;
     const tall = floors * 3.2;
-    const front = paintWall(THREE, random, { ...kind, shop: true });
-    const side = paintWall(THREE, random, { ...kind, width: d, shop: false });
+    const painter = MAP.night ? paintTower : paintWall;
+    const front = painter(THREE, random, { ...kind, shop: !kind.far });
+    const side = painter(THREE, random, { ...kind, width: d, shop: false });
     kind.places = [];
     kind.parts = [
       { shape: block(w, tall, d, 0, tall / 2, 0), material: [side, side, dark, dark, front, side] },
       { shape: block(w + 0.2, 8, d + 0.2, 0, -4, 0), material: stone },
-      { shape: block(w * 0.86, 0.12, 1.3, 0, 2.75, d / 2 + 0.55, 0, 0.35), material: paint(kind.awning) },
-      { shape: block(w * 0.86, 0.14, 1.1, 0, 2.9, d / 2 + 0.5, 0, 0.35), material: snow },
     ];
-    if (kind.roof === 'flat') {
+    if (kind.awning) {
+      kind.parts.push({ shape: block(w * 0.86, 0.12, 1.3, 0, 2.75, d / 2 + 0.55, 0, 0.35), material: paint(kind.awning) });
+      kind.parts.push({ shape: block(w * 0.86, 0.14, 1.1, 0, 2.9, d / 2 + 0.5, 0, 0.35), material: snow });
+    }
+    if (MAP.night) {
+      const glowing = (color) => new THREE.MeshBasicMaterial({ color });
+      // Machines and a water tank on the roof.
+      kind.parts.push({ shape: block(w * 0.35, 2.2, d * 0.3, -w * 0.2, tall + 1.4, 0), material: dark });
+      kind.parts.push({ shape: new THREE.CylinderGeometry(1.3, 1.3, 2.6, 12).translate(w * 0.22, tall + 3, -d * 0.1), material: stone });
+      kind.parts.push({ shape: new THREE.ConeGeometry(1.5, 1, 12).translate(w * 0.22, tall + 4.7, -d * 0.1), material: snow });
+      if (kind.sign) {  // sticks out from the front, so you can read it as you ride past
+        const sign = makeNeonSign(THREE, kind.sign, kind.neon, 1.5, kind.sign.length * 1.35);
+        kind.parts.push({ shape: block(0.3, kind.sign.length * 1.35, 1.5, w / 2 - 1.2, 8.6, d / 2 + 1), material: [sign, sign, dark, dark, dark, dark] });
+      }
+      if (kind.shop) {
+        const sign = makeNeonSign(THREE, kind.shop, kind.neon, 6, 1.1);
+        kind.parts.push({ shape: block(6, 1.1, 0.25, 0, 3.7, d / 2 + 0.3), material: [dark, dark, dark, dark, sign, dark] });
+      }
+      if (kind.screen) {
+        const screen = makeScreen(THREE);
+        kind.parts.push({ shape: block(12, 6.75, 0.4, 0, 14, d / 2 + 0.3), material: [dark, dark, dark, dark, screen, dark] });
+      }
+      if (kind.trim) {
+        const trim = glowing(kind.trim);
+        kind.parts.push({ shape: block(w + 0.6, 0.22, d + 0.6, 0, tall - 0.2, 0), material: trim });
+        for (const side of [-1, 1]) kind.parts.push({ shape: block(0.18, tall - 4, 0.18, side * w / 2, tall / 2 + 2, d / 2), material: trim });
+      }
+    }
+    if (kind.roof !== 'point') {
       kind.parts.push({ shape: block(w + 0.5, 0.5, d + 0.5, 0, tall + 0.2, 0), material: dark });
       kind.parts.push({ shape: block(w + 0.3, 0.4, d + 0.3, 0, tall + 0.62, 0), material: snow });
     } else {
@@ -2873,14 +3136,15 @@ function addTown(THREE, scene) {
 
   // Walk down both sides of the street, putting up buildings and leaving a few gaps.
   const treeSpots = [], fences = [];
-  for (const row of [{ front: 22.5, gap: 0.14 }, { front: 43, gap: 0.35 }]) {
+  for (const row of MAP.rows) {
+    const choices = kinds.filter((kind) => !!kind.far === !!row.far);
     for (const sign of [-1, 1]) {
       let z = 85, last = -1;
       while (z > -COURSE_LENGTH - 380) {
-        let pick = Math.floor(random() * kinds.length);
-        if (pick === last) pick = (pick + 1) % kinds.length;
+        let pick = Math.floor(random() * choices.length);
+        if (pick === last) pick = (pick + 1) % choices.length;
         last = pick;
-        const kind = kinds[pick];
+        const kind = choices[pick];
         const isGap = random() < row.gap;
         const room = (isGap ? 8 : kind.width) + 0.8 + (random() < 0.3 ? 1.5 : 0);
 
@@ -2916,7 +3180,7 @@ function addTown(THREE, scene) {
 
   // ----- Street lamps and parked cars -----
   const lamps = [], cars = [], carColors = [];
-  const carPaints = ['#a8322d', '#2f4f74', '#3b3f45', '#c9ccd0', '#46684f', '#c08a35'];
+  const carPaints = MAP.cars;
   const standing = (offset, z) => facingStreet(offset, z, baseHeight(offsetToX(offset, z), z));
   for (const { z, offset } of LAMPS) {
     const sign = Math.sign(offset);
@@ -2956,11 +3220,17 @@ function addTown(THREE, scene) {
   for (const x of [-0.86, 0.86]) for (const z of [-1.3, 1.3]) {
     carParts.push({ shape: new THREE.CylinderGeometry(0.36, 0.36, 0.24, 14).rotateZ(Math.PI / 2).translate(x, 0.38, z), material: dark });
   }
+  if (MAP.night) {  // headlights and tail lights
+    for (const x of [-0.62, 0.62]) {
+      carParts.push({ shape: block(0.36, 0.2, 0.08, x, 0.74, -2.1), material: new THREE.MeshBasicMaterial({ color: '#fff3cf' }) });
+      carParts.push({ shape: block(0.36, 0.18, 0.08, x, 0.78, 2.1), material: new THREE.MeshBasicMaterial({ color: '#ff2f2a' }) });
+    }
+  }
   addCopies(THREE, scene, carParts, cars, carColors);
 
   // ----- Strings of lights over the turns, where nobody is flying past -----
   const bulbs = [];
-  for (const down of [20, 180, 200, 365, 385, 555, 575, 750, 770, 920, 935]) {
+  for (const down of MAP.strings) {
     const z = -down, angle = streetAngle(z);
     const height = baseHeight(streetX(z), z) + 8.5;
     const wire = [];
@@ -2985,7 +3255,7 @@ function addTown(THREE, scene) {
 }
 
 function addTrees(THREE, scene, townSpots) {
-  const COUNT = 900;  // trees on the hillsides behind the town
+  const COUNT = MAP.trees;  // trees on the hillsides behind the town
   const random = makeRandom(42);
 
   // Each tree is a trunk plus six layers of branches, each with some snow on top.
@@ -3073,18 +3343,23 @@ function addDrips(label) {
 
 // The best score is kept in this browser, so it's still there next time you play.
 // If the browser won't allow saving, it's only remembered until the page closes.
-const BEST_KEY = 'snowboarding-best-score';
-let bestScore = 0;
-try {
-  bestScore = Number(localStorage.getItem(BEST_KEY)) || 0;
-} catch (error) { /* saving is turned off */ }
+// Each map has its own.
+const bestKey = (map) => map === 'town' ? 'snowboarding-best-score' : `snowboarding-best-score-${map}`;
+function loadBest(map) {
+  try {
+    return Number(localStorage.getItem(bestKey(map))) || 0;
+  } catch (error) {  // saving is turned off
+    return 0;
+  }
+}
+let bestScore = loadBest(mapName);
 
 // Returns true if this score beats the old best.
 function saveBest(score) {
   if (score <= bestScore) return false;
   bestScore = score;
   try {
-    localStorage.setItem(BEST_KEY, String(score));
+    localStorage.setItem(bestKey(mapName), String(score));
   } catch (error) { /* saving is turned off */ }
   return true;
 }
@@ -3194,6 +3469,49 @@ function makeRestartKey(restart) {
 }
 
 // ---------- The menu ----------
+// A little picture of a map for its button.
+function drawMapPicture(canvas, { night, buildings }) {
+  const c = canvas.getContext('2d'), random = makeRandom(9), { width, height } = canvas;
+  const sky = c.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, night ? '#10153c' : '#4a86bf');
+  sky.addColorStop(1, night ? '#5a4488' : '#e6eef5');
+  c.fillStyle = sky;
+  c.fillRect(0, 0, width, height);
+  c.fillStyle = night ? '#e8eeff' : '#fff6d8';
+  c.beginPath();
+  c.arc(width * 0.5, height * 0.24, 15, 0, 7);
+  c.fill();
+  // Buildings on both sides, getting smaller towards the middle.
+  const near = buildings.filter((kind) => !kind.far);
+  for (let i = 0; i < 5; i++) {
+    for (const side of [-1, 1]) {
+      const size = 0.4 + i * 0.22, wide = 50 * size, kind = near[(i * 2 + (side > 0 ? 1 : 0)) % near.length];
+      const tall = kind.floors * (night ? 13 : 17) * size, middle = width / 2 + side * (24 + i * i * 4.5 + i * 18);
+      const left = middle - (side < 0 ? wide : 0), bottom = height * (0.6 + i * 0.07);
+      c.fillStyle = kind.color;
+      c.fillRect(left, bottom - tall, wide, tall + 90);
+      if (!night) {
+        c.fillStyle = '#f4f8fc';
+        c.fillRect(left - 2, bottom - tall - 4, wide + 4, 6);
+      }
+      for (let y = bottom - tall + 8 * size; y < bottom - 8 * size; y += 13 * size) {
+        for (let x = left + 5 * size; x < left + wide - 7 * size; x += 11 * size) {
+          c.fillStyle = random() < 0.5 ? '#ffcf83' : 'rgba(20, 28, 48, 0.55)';
+          c.fillRect(x, y, 6 * size, 7 * size);
+        }
+      }
+      if (kind.neon) {
+        c.fillStyle = kind.neon;
+        c.fillRect(side < 0 ? left + wide - 2 : left - 3 * size, bottom - tall * 0.75, 5 * size, tall * 0.45);
+      }
+    }
+  }
+  c.fillStyle = night ? '#8d86bd' : '#eef3f8';  // the snowy street
+  c.beginPath();
+  for (const [x, y] of [[0.46, 0.58], [0.54, 0.58], [1.1, 1], [-0.1, 1]]) c.lineTo(x * width, y * height);
+  c.fill();
+}
+
 // Opens with P, the Menu button, or a moment after you finish. wear puts an outfit on the
 // snowboarder, looking says which part you're editing, and opened, closed and restart tell
 // the game what to do.
@@ -3245,14 +3563,54 @@ function makeMenu({ wear, looking, opened, closed, restart }) {
     };
   }
 
+  // Switching maps opens the page again with the other map, at the top of a new run.
+  function chooseMap() {
+    const box = find('editor'), heading = document.createElement('h2'), grid = document.createElement('div');
+    heading.textContent = 'Choose a map';
+    grid.className = 'maps';
+    for (const map in MAPS) {
+      const button = document.createElement('button'), picture = document.createElement('canvas');
+      const name = document.createElement('b'), best = document.createElement('span'), here = map === mapName;
+      picture.width = 320;
+      picture.height = 180;
+      drawMapPicture(picture, MAPS[map]);
+      name.textContent = MAPS[map].name;
+      const score = here ? bestScore : loadBest(map);
+      best.textContent = `${here ? "You're here · " : ''}Best ${score.toLocaleString('en-US')}`;
+      button.classList.toggle('chosen', here);
+      button.setAttribute('aria-pressed', here);
+      button.append(picture, name, best);
+      button.addEventListener('click', () => {
+        if (here) return;
+        best.textContent = 'Loading...';
+        try {
+          localStorage.setItem(MAP_KEY, map);
+        } catch (error) { /* saving is turned off */ }
+        const address = new URL(location.href);
+        address.searchParams.set('map', map);
+        location.replace(address);
+      });
+      grid.append(button);
+    }
+    const hint = document.createElement('p');
+    hint.textContent = 'Switching maps starts a new run.';
+    box.append(heading, grid, hint);
+  }
+
   let editing = '';
   function edit(part) {
     editing = part;
-    const { name, colours, designs, second } = OUTFIT[part], updates = [];
     const box = find('editor');
     box.replaceChildren();
     box.scrollTop = 0;
     for (const button of find('parts').children) button.setAttribute('aria-pressed', button.dataset.part === (HATS.includes(part) ? 'hat' : part));
+    looking(part);
+    if (part === 'map') {
+      refresh = () => {};
+      chooseMap();
+      return;
+    }
+    const { name, colours, designs, second } = OUTFIT[part], updates = [];
     if (HATS.includes(part)) {
       const choices = document.createElement('div');
       choices.className = 'hats';
@@ -3295,15 +3653,14 @@ function makeMenu({ wear, looking, opened, closed, restart }) {
     }
     refresh = () => { for (const update of updates) update(); };
     refresh();
-    looking(part);
   }
   const changeAll = (changes) => {
     change(changes);
     if (HATS.includes(editing)) edit(outfit.hat);
   };
-  for (const part of ['jacket', 'pants', 'hat', 'goggles', 'gloves', 'boots', 'board']) {
+  for (const part of ['map', 'jacket', 'pants', 'hat', 'goggles', 'gloves', 'boots', 'board']) {
     const button = document.createElement('button');
-    button.textContent = part === 'hat' ? 'Hat' : OUTFIT[part].name;
+    button.textContent = { map: 'Map', hat: 'Hat' }[part] || OUTFIT[part].name;
     button.dataset.part = part;
     button.addEventListener('click', () => edit(part === 'hat' ? outfit.hat : part));
     find('parts').append(button);
