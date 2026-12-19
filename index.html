@@ -497,6 +497,10 @@ function makeRider() {
     results: [],             // finished tricks waiting to be shown on the screen
     crashTime: 0,            // time left before you get back up
     fallen: 0, skid: 0, tuck: 0, squash: 0, pitch: -SLOPE, tilt: 0,  // only for looks
+    bend: 0, bendRate: 0,    // how bent the knees are (0 to 1)
+    arms: 0, armsRate: 0,    // how high the arms are: + is up, - is down
+    sway: 0, swayRate: 0,    // the shoulders tipping towards the nose (-) or tail (+)
+    aloft: 0, airTime: 0, wobble: 0, style: 0.4,  // style is a little different on every jump
     twist: 0, twistRate: 0,  // how far the shoulders turn ahead of the board in a spin
   };
 }
@@ -1005,6 +1009,52 @@ function stayBesideRails(rider, beforeX, beforeZ, dt) {
   }
 }
 
+// Keeps the body loose. The knees, arms and shoulders are on springs, so they swing a
+// little too far and settle, instead of holding one pose.
+function loosenUp(rider, dt) {
+  const inAir = rider.mode === 'air', steering = Math.abs(rider.turn);
+  if (inAir && rider.airTime === 0) rider.style = ((rider.style + 1.618) % 2) - 1;
+  rider.airTime = inAir ? rider.airTime + dt : 0;
+  rider.aloft = ease(rider.aloft, inAir ? 1 : 0, inAir ? 9 : 16, dt);
+  rider.wobble += dt;
+  const wave = (speed) => Math.sin(rider.wobble * speed);
+
+  let bend = 0, arms = 0, sway = 0;
+  if (inAir) {
+    // Stretch off the jump, pull the knees up in the middle, then reach for the landing.
+    const height = rider.y - groundHeight(rider.x, rider.z);
+    const falling = slopeAlong(rider.x, rider.z, rider.heading) * rider.speed - rider.climb;
+    const landingSoon = falling > 0 && height < falling * 0.28;
+    const flipping = Math.min(1, Math.abs(rider.flipRate) / FLIP_SPEED);
+    const floating = 0.75 + rider.style * 0.2;
+    bend = rider.airTime < 0.12 ? 0 : landingSoon ? 0.12 : floating + (1 - floating) * flipping;
+    arms = Math.max(-0.35, Math.min(0.9, falling / 9)) * (1 - flipping) - flipping * 0.4;
+    sway = rider.style * 0.9 * (1 - flipping) + wave(4) * 0.15;
+  } else if (rider.mode === 'rail') {
+    // Stay low and balance.
+    bend = 0.5 + wave(3.7) * 0.08;
+    arms = 0.5 + wave(6.1) * 0.25;
+    sway = wave(5) * 0.45 + wave(8.3) * 0.25;
+  } else if (rider.mode === 'crash') {
+    bend = 0.4;
+    arms = 0.9 + wave(11) * 0.4;
+    sway = wave(9) * 0.6;
+  } else {
+    // Ride the bumps, and sink into turns and stops.
+    const fast = Math.min(1, Math.abs(rider.speed) / 20);
+    bend = 0.14 + steering * 0.4 + rider.skid * 0.45 + wave(7.3) * 0.05 * fast;
+    arms = steering * 0.35 + rider.skid * 0.5 + wave(3.1) * 0.08;
+    sway = wave(2.3) * 0.12 - steering * 0.2;
+  }
+  const spring = (name, target, stiffness, drag) => {
+    rider[`${name}Rate`] += ((target - rider[name]) * stiffness - rider[`${name}Rate`] * drag) * dt;
+    rider[name] += rider[`${name}Rate`] * dt;
+  };
+  spring('bend', bend + rider.squash * 0.9, 170, 17);
+  spring('arms', arms, 75, 8);
+  spring('sway', sway, 60, 8);
+}
+
 // None of this changes where you go, only how the rider looks.
 function updateLooks(rider, keys, dt) {
   const onSnow = rider.mode === 'snow', onRail = rider.mode === 'rail';
@@ -1016,6 +1066,7 @@ function updateLooks(rider, keys, dt) {
   rider.twist += rider.twistRate * dt;
   rider.tuck = ease(rider.tuck, onSnow && keys.KeyW && !braking ? 1 : 0, 6, dt);
   rider.squash = ease(rider.squash, 0, 5, dt);
+  loosenUp(rider, dt);
   const grab = rider.mode === 'air' ? rider.grab : '';
   rider.backReach = ease(rider.backReach, grab && grab !== 'Melon' ? 1 : 0, 11, dt);
   rider.frontReach = ease(rider.frontReach, grab && grab !== 'Indy' ? 1 : 0, 11, dt);
@@ -1190,20 +1241,27 @@ function addRider(THREE, scene) {
     const tight = Math.min(1, Math.abs(rider.twist));
     // Grabbing: pull the board up, crouch, and fold over towards the hand that's reaching.
     const back = rider.backReach, front = rider.frontReach, grabbing = Math.max(back, front);
-    const onlyFront = front * (1 - back);
-    torso.turning.rotation.set(-onlyFront * 1.05, -rider.twist * 0.55 * (1 - grabbing * 0.6), onlyFront * 0.3 - back * 0.95);
-    frontArm.turning.rotation.set(0, -tight * 0.75, 0);
-    backArm.turning.rotation.set(0, tight * 0.75, 0);
-    lean.position.y = -1 + grabbing * 0.3;
+    const onlyFront = front * (1 - back), free = 1 - grabbing;
+    const bend = Math.max(0, Math.min(1, rider.bend)), shifty = rider.style * rider.aloft * bend * (1 - tight) * free;
+    torso.turning.rotation.set(
+      -onlyFront * 1.05 + rider.sway * 0.35 * free,
+      -rider.twist * 0.55 * (1 - grabbing * 0.6) - shifty * 0.5,
+      onlyFront * 0.3 - back * 0.95 - bend * 0.5 * free
+    );
+    frontArm.turning.rotation.set(rider.arms * 0.8 - rider.sway * 0.35, -tight * 0.75 - bend * 0.25, 0);
+    backArm.turning.rotation.set(-rider.arms * 0.95 - rider.sway * 0.35, tight * 0.75 + bend * 0.25, 0);
+    lean.position.y = -1 + Math.max(grabbing, bend * rider.aloft) * 0.3;
+    lean.rotation.x = -rider.sway * 0.18 * rider.aloft;  // the board tips a little in the air too
     flipper.rotation.z = -rider.twist * 0.2;
     head.rotation.y = -rider.look * 2 - rider.twist * 0.45;
     flipper.rotation.x = rider.backwards ? rider.flip : -rider.flip;  // front flips go the way you're moving
     flipper.position.y = 1 - rider.fallen * 0.72;
     lean.rotation.z = -rider.turn * 0.45 * Math.max(-1, Math.min(1, rider.speed / 12));
-    lean.rotation.y = -rider.skid * 1.2 - rider.spin;
-    upper.position.y = -Math.max(rider.tuck * 0.22, rider.squash * 0.35, tight * 0.2, grabbing * 0.42);
+    lean.rotation.y = -rider.skid * 1.2 - rider.spin + shifty * 0.45;
+    const down = Math.max(rider.tuck * 0.22, rider.squash * 0.4, tight * 0.2, grabbing * 0.42, bend * 0.42);
+    upper.position.y = -down;
     upper.rotation.x = -rider.tuck * 0.25;
-    bendKnees(grabbing, grabbing * 0.42);
+    bendKnees(down / 0.42, down);
     root.updateWorldMatrix(true, true);
     reachFor(frontArm, [0.22, 1.28, -0.84], [-0.2, 0.1, -0.14], front);
     reachFor(backArm, [0.19, 1.3, 0.78], [0.2, 0.1, 0.06], back);
