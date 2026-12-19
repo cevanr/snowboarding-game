@@ -22,6 +22,7 @@ It should feel similar to the game CORK7. The best parts to borrow are:
 ## Tricks
 
 - Spins, flips, grabs, and grinds on rails and boxes
+- The way your board hits a rail picks the grind: 50-50, Nose Press, Tail Press, Crooked Grind, Feeble Grind, Boardslide, Nose Slide or Tail Slide
 - Simple tricks take one key press
 - Holding a key makes a bigger trick worth more points, but you have to let go in time to land it
 - Linking tricks together gives a small bonus, but it isn't the main way to score

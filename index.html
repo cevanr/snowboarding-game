@@ -234,6 +234,7 @@ const BRAKE = 14;            // how hard S slows you down
 const TURN_SPEED = 1.9;      // how quickly A and D turn you
 const GRAVITY = 14;          // how fast you fall
 const POP = 6;               // how hard Space jumps
+const RAIL_HOP = 4;          // a smaller hop from the little ramp in front of a rail
 const FLIP_SPEED = 9;        // how fast flips turn (one full flip takes about 0.7 seconds)
 const SPIN_SPEED = 7.5;      // how fast spins turn (a full 360 takes about 0.9 seconds)
 const TAP_TIME = 0.2;        // a press shorter than this does exactly one flip
@@ -263,6 +264,9 @@ function makeRider() {
     ready: {},               // which of WASD have been let go since take-off
     score: 0,
     chain: 0,                // tricks linked together without touching the snow
+    grind: null,             // which grind you're doing, from GRINDS
+    hopped: false,           // left the snow or rail with Space
+    offRail: false,          // in the air after a rail, so the board swings straight again
     slid: 0,                 // metres slid along this rail
     results: [],             // finished tricks waiting to be shown on the screen
     crashTime: 0,            // time left before you get back up
@@ -281,6 +285,7 @@ function moveRider(rider, keys, dt) {
   rider.jumpWait = Math.max(0, rider.jumpWait - dt);
 
   if (rider.mode !== 'air') rider.ready = {};
+  if (rider.mode === 'snow') rider.hopped = rider.offRail = false;
   if (rider.mode === 'snow' || rider.mode === 'crash') rider.chain = 0;
   const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
   if (rider.mode === 'snow') rideSnow(rider, keys, dt);
@@ -329,10 +334,11 @@ function changeSpeed(rider, push, friction, dt) {
   rider.speed -= Math.sign(rider.speed) * Math.min(Math.abs(rider.speed), friction * dt);
 }
 
-function jump(rider) {
+function jump(rider, pop = POP) {
+  rider.hopped = true;
   rider.mode = 'air';
   rider.rail = null;
-  rider.climb += POP;
+  rider.climb += pop;
   rider.jumpWait = 0;
 }
 
@@ -374,7 +380,7 @@ function rideSnow(rider, keys, dt) {
       const onLeadIn = RAMPS.some((ramp) => ramp.type !== 'jump'
         && rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z)) > 0);
       if (onLeadIn) rider.climb = Math.min(rider.climb, slopeAlong(rider.x, rider.z, rider.heading) * rider.speed);
-      jump(rider);
+      jump(rider, onLeadIn ? RAIL_HOP : POP);
     }
   }
 }
@@ -398,9 +404,11 @@ function turnSpin(rider, keys, dt) {
   rider.spinRate = ease(rider.spinRate, way * SPIN_SPEED, 12, dt);
   rider.spin += rider.spinRate * dt;
   if (way === 0) {
-    // Nearly lined up, forwards or backwards: straighten the board.
+    // Nearly lined up, forwards or backwards: straighten the board. After a rail it
+    // always swings straight. Above a rail it stays put, so you can pick your grind.
     const off = rider.spin - Math.round(rider.spin / Math.PI) * Math.PI;
-    if (Math.abs(off) < SAFE_TILT) rider.spin -= off * (1 - Math.exp(-7 * dt));
+    if (rider.offRail) rider.spin -= off * (1 - Math.exp(-13 * dt));
+    else if (Math.abs(off) < SAFE_TILT && !isOverRail(rider)) rider.spin -= off * (1 - Math.exp(-7 * dt));
   }
 }
 
@@ -439,14 +447,57 @@ function turnFlip(rider, keys, dt) {
 }
 
 // ---------- Trick names ----------
-const RAIL_TRICKS = { handrail: 'Handrail Boardslide', ledge: 'Ledge Boardslide', rail: 'Rail Boardslide' };
+const RAIL_NAMES = { handrail: 'Handrail', ledge: 'Ledge', rail: 'Rail' };
+
+// Every grind, with how the board sits while you slide. turn is how sideways the board is
+// in degrees, tip is how far the nose dips (+) or lifts (-), end is which part of the board
+// is on the rail in metres (+ is the nose, - is the tail), and points is per metre.
+const GRINDS = {
+  fifty:     { name: '50-50',         turn: 0,  tip: 0,     end: 0,    points: 10 },
+  nosePress: { name: 'Nose Press',    turn: 0,  tip: 0.22,  end: 0,    points: 14 },
+  tailPress: { name: 'Tail Press',    turn: 0,  tip: -0.22, end: 0,    points: 14 },
+  crooked:   { name: 'Crooked Grind', turn: 40, tip: 0.12,  end: 0,    points: 15 },
+  feeble:    { name: 'Feeble Grind',  turn: 40, tip: -0.12, end: 0,    points: 15 },
+  board:     { name: 'Boardslide',    turn: 90, tip: 0,     end: 0,    points: 12 },
+  noseSlide: { name: 'Nose Slide',    turn: 90, tip: 0,     end: 0.6,  points: 16 },
+  tailSlide: { name: 'Tail Slide',    turn: 90, tip: 0,     end: -0.6, points: 16 },
+};
+
+// Picks the grind from how the board hits the rail.
+// lean: how far the board is turned from the rail. noseDip: how far the nose points down.
+// contact: which part of the board hit (+ is toward the nose, - is toward the tail).
+function pickGrind(lean, noseDip, contact) {
+  const degrees = Math.abs(lean) * 180 / Math.PI;
+  if (degrees < 22) {
+    if (noseDip > 0.22) return GRINDS.nosePress;
+    if (noseDip < -0.22) return GRINDS.tailPress;
+    return GRINDS.fifty;
+  }
+  if (degrees < 62) return lean > 0 ? GRINDS.crooked : GRINDS.feeble;
+  if (contact > 0.28) return GRINDS.noseSlide;
+  if (contact < -0.28) return GRINDS.tailSlide;
+  return GRINDS.board;
+}
+
+const isOverRail = (rider) => RAILS.some((rail) => {
+  const along = alongOf(rail, rider.x, rider.z);
+  return along > -8 && along < rail.length && Math.abs(acrossOf(rail, rider.x, rider.z)) < 1.3
+    && rider.y > railTop(rail, along) - 1.2 && rider.y < railTop(rail, along) + 2.5;
+});
+
+// How much you've spun, in half turns. Spins onto a rail can end on a quarter turn, like a 270.
+function countHalfSpins(rider, ontoRail) {
+  if (!ontoRail) return Math.floor((Math.abs(rider.spin) + SAFE_TILT) / Math.PI);
+  const quarters = Math.round(Math.abs(rider.spin) / (Math.PI / 2));
+  return quarters < 2 ? 0 : quarters / 2;
+}
 
 // Names the trick from how far you've turned, such as "Double Backflip 360".
 // It's empty until you've done at least half a spin or one full flip.
-function trickName(rider) {
-  if (rider.mode === 'rail') return RAIL_TRICKS[rider.rail.type];
+function trickName(rider, ontoRail = false) {
+  if (rider.mode === 'rail') return `${RAIL_NAMES[rider.rail.type]} ${rider.grind.name}`;
   const flips = Math.floor((Math.abs(rider.flip) + SAFE_TILT) / FULL_TURN);
-  const halfSpins = Math.floor((Math.abs(rider.spin) + SAFE_TILT) / Math.PI);
+  const halfSpins = countHalfSpins(rider, ontoRail);
   const words = [];
   if (flips > 0) {
     if (flips > 1) words.push(['Double', 'Triple', 'Quad'][flips - 2] || `${flips}x`);
@@ -458,14 +509,14 @@ function trickName(rider) {
 }
 
 // Bigger tricks are worth a lot more: a 180 is 100 points, a 360 is 250, a 540 is 450,
-// one flip is 300 and a double flip is 750. Slides are worth 10 points a metre.
-function trickPoints(rider) {
+// one flip is 300 and a double flip is 750. Grinds earn points for every metre.
+function trickPoints(rider, ontoRail = false) {
   let points = 0;
   if (rider.mode === 'rail') {
-    points = rider.slid * 10;
+    points = rider.slid * rider.grind.points;
   } else {
     const flips = Math.floor((Math.abs(rider.flip) + SAFE_TILT) / FULL_TURN);
-    const halfSpins = Math.floor((Math.abs(rider.spin) + SAFE_TILT) / Math.PI);
+    const halfSpins = countHalfSpins(rider, ontoRail);
     points = flips * (flips + 3) * 75 + halfSpins * (halfSpins + 3) * 25;
     if (flips && halfSpins) points *= 1.2;   // both at once is harder
     if (rider.backwards) points *= 1.2;      // so is taking off backwards
@@ -482,22 +533,31 @@ function scoreTrick(rider, name, points) {
 }
 
 // Checks a landing. Too far from upright, or too sideways on snow, means a crash.
-// A rail is fine sideways, because that's a boardslide.
-function landedUpright(rider, onRail = false) {
-  const name = trickName(rider), points = trickPoints(rider);  // before the spin and flip are reset
+// A rail is fine at any angle, because that picks which grind you do.
+function landedUpright(rider, rail = null) {
+  const name = trickName(rider, !!rail), points = trickPoints(rider, !!rail);  // before the spin and flip are reset
 
   // Turn the spin into a new direction. An odd number of half turns lands you backwards.
-  const halfTurns = Math.round(rider.spin / Math.PI);
-  rider.heading += halfTurns * Math.PI;
-  rider.spin -= halfTurns * Math.PI;
+  const facing = rail ? rail.angle : rider.heading;  // what to line up with
+  const turned = rider.heading + rider.spin - facing;
+  const halfTurns = Math.round(turned / Math.PI);
+  const wasSpeed = rider.speed;
+  if (rail) {
+    // Keep only the speed that goes along the rail, but never lose too much.
+    const alongRail = rider.speed * Math.cos(rider.heading - rail.angle);
+    const size = Math.max(Math.abs(alongRail), Math.abs(rider.speed) * 0.4);
+    rider.speed = (Math.sign(alongRail) || 1) * size;
+  }
+  if (halfTurns % 2 !== 0) rider.speed *= -1;
+  rider.heading = facing + halfTurns * Math.PI;
+  rider.spin = turned - halfTurns * Math.PI;
   rider.spinRate = 0;
-  if (halfTurns % 2 !== 0) {
-    rider.speed *= -1;
+  if (rider.speed * wasSpeed < 0) {
     rider.pitch *= -1;
     rider.tilt *= -1;
     rider.backwards = rider.speed < 0;
   }
-  const sideways = !onRail && Math.abs(rider.spin) > SAFE_TILT;
+  const sideways = !rail && Math.abs(rider.spin) > SAFE_TILT;
 
   rider.flip = tiltFromUpright(rider);
   rider.flipWay = 0;
@@ -552,16 +612,15 @@ function flyThroughAir(rider, keys, dt) {
 
 function slideRail(rider, dt) {
   const rail = rider.rail;
-  // Line up with the rail, facing either down or up the hill, whichever is closer.
+  // The board faces either down or up the rail. The spin on top of that is the grind.
   const way = Math.cos(rider.heading - rail.angle) >= 0 ? 1 : -1;
-  const facing = rail.angle + (way > 0 ? 0 : Math.PI);
-  const straight = Math.round((rider.heading - facing) / FULL_TURN) * FULL_TURN + facing;
-  rider.heading = ease(rider.heading, straight, 12, dt);
   rider.turn = ease(rider.turn, 0, 9, dt);
   changeSpeed(rider, PUSH * way, 0, dt);
 
   const along = alongOf(rail, rider.x, rider.z) + way * rider.speed * dt;
-  const across = ease(acrossOf(rail, rider.x, rider.z), 0, 14, dt);
+  // Sit over the right part of the board: the middle, the nose or the tail.
+  const noseSide = Math.sign(Math.sin(rider.heading + rider.spin - rail.angle));
+  const across = ease(acrossOf(rail, rider.x, rider.z), -rider.grind.end * noseSide, 14, dt);
   Object.assign(rider, spotOn(rail, along, across));
   rider.y = railTop(rail, along);
   rider.climb = rail.slope * way * rider.speed;
@@ -569,9 +628,11 @@ function slideRail(rider, dt) {
   const leaving = along < 0 || along > rail.length;
   rider.slid += Math.abs(rider.speed) * dt;
   if (rider.jumpWait > 0 || leaving) scoreTrick(rider, trickName(rider), trickPoints(rider));
+  if (rider.jumpWait > 0 || leaving) rider.offRail = true;
   if (rider.jumpWait > 0) {
     jump(rider);
   } else if (leaving) {
+    rider.hopped = false;
     rider.mode = 'air';
     rider.rail = null;
   }
@@ -588,14 +649,19 @@ function catchRail(rider, beforeY, dt) {
     const turned = Math.cos(rider.heading - rail.angle);
     const goingDown = rider.climb <= rail.slope * turned * rider.speed;
     const landing = goingDown && beforeY >= top - 0.3 && rider.y <= top + 0.05;
-    const rollingOn = along < 0.5 && Math.abs(rider.y - top) < 0.35 && rider.climb < 2;
+    const rollingOn = !rider.hopped && along < 0.5 && Math.abs(rider.y - top) < 0.35 && rider.climb < 2;
     if (landing || rollingOn) {
       rider.y = top;
-      if (landedUpright(rider, true)) {
+      const across = acrossOf(rail, rider.x, rider.z);
+      if (landedUpright(rider, rail)) {
+        // rider.flip tips the end you're moving toward, which is the tail if you're backwards.
+        const noseDip = rider.flip * (rider.speed < 0 ? -1 : 1);
+        const contact = -across * Math.sin(rider.heading + rider.spin - rail.angle);
+        rider.grind = pickGrind(rider.spin, noseDip, contact);
         rider.mode = 'rail';
         rider.rail = rail;
         rider.slid = 0;
-        rider.speed *= Math.max(0.4, Math.abs(turned));
+        rider.offRail = false;
       }
       return;
     }
@@ -621,7 +687,7 @@ function stayBesideRails(rider, beforeX, beforeZ) {
 function updateLooks(rider, keys, dt) {
   const onSnow = rider.mode === 'snow', onRail = rider.mode === 'rail';
   const braking = onSnow && isBraking(rider, keys);
-  rider.skid = ease(rider.skid, braking || onRail ? 1 : 0, onRail ? 14 : 8, dt);
+  rider.skid = ease(rider.skid, braking ? 1 : 0, onRail ? 14 : 8, dt);
   rider.tuck = ease(rider.tuck, onSnow && keys.KeyW && !braking ? 1 : 0, 6, dt);
   rider.squash = ease(rider.squash, 0, 5, dt);
 
@@ -635,9 +701,12 @@ function updateLooks(rider, keys, dt) {
   // Lie in the snow after a crash, then stand up again.
   const lying = rider.mode === 'crash' && rider.crashTime > 0.5;
   rider.fallen = ease(rider.fallen, lying ? 1 : 0, lying ? 10 : 7, dt);
-  if (rider.mode !== 'air') rider.spin = ease(rider.spin, 0, 8, dt);
+  // On a rail, settle into the grind. On the snow, straighten up.
+  const { turn = 0, tip = 0 } = (onRail && rider.grind) || {};
+  const side = rider.spin < 0 ? -1 : 1;
+  if (rider.mode !== 'air') rider.spin = ease(rider.spin, side * turn * Math.PI / 180, onRail ? 12 : 8, dt);
   if (lying) rider.flip = ease(rider.flip, (Math.sign(rider.flip) || 1) * Math.PI / 2, 9, dt);
-  else if (rider.mode !== 'air') rider.flip = ease(rider.flip, 0, 8, dt);
+  else if (rider.mode !== 'air') rider.flip = ease(rider.flip, rider.backwards ? -tip : tip, 8, dt);
 
   // Tip the board to match the snow or the rail, and level out in the air.
   let pitch = slopeAlong(rider.x, rider.z, rider.heading);
