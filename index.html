@@ -27,66 +27,149 @@ function showMessage(text) {
 }
 
 // ---------- The mountain's shape ----------
-// The rider starts near z = 0 and travels toward negative z.
-const COURSE_LENGTH = 1200;  // metres from start to finish
-const SLOPE = 0.25;          // metres down for every metre forward
-const PARK_HALF_WIDTH = 22;  // the open, rideable part is this wide on each side
+// The rider starts near z = 0 and travels down the street toward negative z.
+const COURSE_LENGTH = 1100;   // how far down the hill the finish is, in metres
+const SLOPE = 0.25;           // metres down for every metre along the street
+const STREET_HALF_WIDTH = 15; // the street is this wide on each side of the middle
+const EDGE = 16;              // the furthest you can ride from the middle
 
-// The height of the plain hill at any spot, without any jumps on it.
+// The turns. Each straight part says where it starts and ends (metres down the hill)
+// and which way it points in degrees: + is right and - is left.
+// The street bends smoothly from one to the next.
+const STRAIGHTS = [
+  { from: -200, to: 170,  angle: 0 },
+  { from: 210,  to: 350,  angle: 34 },
+  { from: 395,  to: 540,  angle: -32 },
+  { from: 590,  to: 730,  angle: 38 },
+  { from: 785,  to: 905,  angle: -36 },
+  { from: 945,  to: 9999, angle: 0 },
+];
+function streetAngleAt(down) {
+  for (let i = 0; i < STRAIGHTS.length; i++) {
+    const now = STRAIGHTS[i], next = STRAIGHTS[i + 1];
+    if (down <= now.to || !next) return now.angle * Math.PI / 180;
+    if (down < next.from) {
+      const t = (down - now.to) / (next.from - now.to);
+      return (now.angle + (next.angle - now.angle) * t * t * (3 - 2 * t)) * Math.PI / 180;
+    }
+  }
+}
+
+// Work out the street once, one metre at a time, and remember it.
+const MAP_TOP = 120, MAP_BOTTOM = -1700;
+const street = { x: [], angle: [], distance: [] };
+for (let z = MAP_TOP, x = 0, distance = -MAP_TOP; z >= MAP_BOTTOM; z--) {
+  const angle = streetAngleAt(-z);
+  street.x.push(x);
+  street.angle.push(angle);
+  street.distance.push(distance);
+  x += Math.tan(angle);
+  distance += 1 / Math.cos(angle);
+}
+function lookUp(list, z) {
+  const spot = Math.max(0, Math.min(list.length - 1.001, MAP_TOP - z));
+  const i = Math.floor(spot);
+  return list[i] + (list[i + 1] - list[i]) * (spot - i);
+}
+const streetX = (z) => lookUp(street.x, z);          // the middle of the street
+const streetAngle = (z) => lookUp(street.angle, z);  // which way it points
+
+// How far a spot is from the middle of the street (- is left, + is right), and back again.
+const streetOffset = (x, z) => (x - streetX(z)) * Math.cos(streetAngle(z));
+const offsetToX = (offset, z) => streetX(z) + offset / Math.cos(streetAngle(z));
+
+function smooth(from, to, value) {
+  const t = Math.max(0, Math.min(1, (value - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+}
+
+// How far down the street a spot is. Measuring straight across from the middle of the
+// street keeps it level from side to side, even where it runs diagonally.
+function streetDistance(x, z) {
+  const across = Math.max(-24, Math.min(24, streetOffset(x, z)));
+  let middleZ = z;
+  for (let i = 0; i < 3; i++) middleZ = z - across * Math.sin(streetAngle(middleZ));
+  return lookUp(street.distance, middleZ);
+}
+
+// The height of the plain ground at any spot, without any jumps on it.
 function baseHeight(x, z) {
-  const rolls = Math.sin(z * 0.025) * 0.8;
-  const outside = Math.max(0, Math.abs(x) - PARK_HALF_WIDTH);
-  const bank = 14 * (1 - Math.exp(-outside * outside / 900));
-  const lumps = Math.min(1, outside / 10) * Math.sin(x * 0.21 + z * 0.05) * Math.cos(z * 0.13);
-  return z * SLOPE + rolls + bank + lumps;
+  const away = Math.abs(streetOffset(x, z));
+  const curb = 0.6 * smooth(15, 18, away) * (1 - smooth(19.5, 22, away));  // shovelled snow
+  const past = Math.max(0, away - 62);
+  const hillside = 34 * (1 - Math.exp(-past * past / 3000));               // behind the town
+  const lumps = smooth(62, 80, away) * Math.sin(x * 0.11 + z * 0.05) * Math.cos(z * 0.09) * 1.5;
+  return -SLOPE * streetDistance(x, z) + curb + hillside + lumps;
+}
+
+// How steeply the ground climbs (+) or drops (-) if you move this way.
+function slopeAlong(x, z, heading) {
+  const dx = Math.sin(heading) * 0.5, dz = -Math.cos(heading) * 0.5;
+  return baseHeight(x + dx, z + dz) - baseHeight(x - dx, z - dz);
 }
 
 // ---------- The course ----------
 // Move things around by changing these numbers (all in metres).
-// x is left (-) or right (+), and z is how far down the hill it starts.
+// down is how far down the hill it starts, and side is left (-) or right (+) of the middle.
 const COURSE = [
-  { type: 'jump', x: 0,  z: -110,  length: 11, width: 12, height: 2 },
-  { type: 'rail', x: 0,  z: -200,  length: 24, height: 0.8 },
-  { type: 'jump', x: 4,  z: -290,  length: 13, width: 12, height: 2.6 },
-  { type: 'rail', x: -7, z: -390,  length: 26, height: 0.8 },
-  { type: 'rail', x: 7,  z: -390,  length: 26, height: 1.1 },
-  { type: 'jump', x: 0,  z: -500,  length: 14, width: 14, height: 3 },
-  { type: 'rail', x: 4,  z: -620,  length: 30, height: 0.9 },
-  { type: 'jump', x: -5, z: -720,  length: 12, width: 12, height: 2.4 },
-  { type: 'jump', x: 0,  z: -900,  length: 15, width: 16, height: 3.4 },
-  { type: 'rail', x: 0,  z: -1040, length: 32, height: 1 },
-];
-const RAILS = COURSE.filter((item) => item.type === 'rail');
+  { type: 'jump',     down: 85,  side: 0,  length: 11, width: 12, height: 2 },
+  { type: 'handrail', down: 232, side: 0,  length: 24, height: 0.8 },
+  { type: 'jump',     down: 282, side: 2,  length: 13, width: 13, height: 2.6 },
+  { type: 'ledge',    down: 415, side: -6, length: 24, height: 0.7 },
+  { type: 'rail',     down: 415, side: 6,  length: 26, height: 1 },
+  { type: 'jump',     down: 468, side: 0,  length: 14, width: 14, height: 3 },
+  { type: 'handrail', down: 612, side: 3,  length: 26, height: 0.9 },
+  { type: 'jump',     down: 662, side: -2, length: 12, width: 13, height: 2.4 },
+  { type: 'ledge',    down: 815, side: -5, length: 28, height: 0.7 },
+  { type: 'handrail', down: 835, side: 5,  length: 28, height: 0.9 },
+  { type: 'jump',     down: 990, side: 0,  length: 15, width: 16, height: 3.4 },
+].map((item) => {
+  // Everything points the same way as the street does there.
+  const z = -item.down, angle = streetAngle(z);
+  return { ...item, z, x: offsetToX(item.side, z), angle, sin: Math.sin(angle), cos: Math.cos(angle) };
+});
+
+// Where a spot is, measured from the start of a jump or rail.
+const alongOf = (item, x, z) => (x - item.x) * item.sin - (z - item.z) * item.cos;
+const acrossOf = (item, x, z) => (x - item.x) * item.cos + (z - item.z) * item.sin;
+const spotOn = (item, along, across) => ({
+  x: item.x + item.sin * along + item.cos * across,
+  z: item.z - item.cos * along + item.sin * across,
+});
+
+// Handrails, ledges and rails all ride the same way: a straight line between two ends.
+const RAILS = COURSE.filter((item) => item.type !== 'jump');
+for (const rail of RAILS) {
+  const end = spotOn(rail, rail.length, 0);
+  rail.startY = baseHeight(rail.x, rail.z) + rail.height;
+  rail.slope = (baseHeight(end.x, end.z) + rail.height - rail.startY) / rail.length;
+  rail.halfWidth = rail.type === 'ledge' ? 0.4 : 0.1;
+}
+const railTop = (rail, along) => rail.startY + rail.slope * along;
 
 // Every jump is a snow ramp, and every rail has a little ramp leading onto it.
+const LEAD_IN = 6;
 const RAMPS = COURSE.map((item) => item.type === 'jump'
-  ? { ...item, taper: 2 }
-  : { type: 'lead-in', x: item.x, z: item.z + 6, length: 6, width: 4, height: item.height, taper: 1 });
+  ? { ...item, taper: 2.6 }
+  : { ...item, ...spotOn(item, -LEAD_IN, 0), type: 'lead-in', length: LEAD_IN, width: 4, taper: 1 });
 
-// How much a ramp adds on top of the hill at this spot.
-function rampHeight(ramp, x, z) {
-  const along = (ramp.z - z) / ramp.length;  // 0 at the bottom, 1 at the lip
-  if (along < 0 || along > 1) return 0;
-  const inside = Math.min(1, (ramp.width / 2 - Math.abs(x - ramp.x)) / ramp.taper);
+// How much a ramp adds on top of the ground.
+function rampShape(ramp, along, across) {
+  const t = along / ramp.length;  // 0 at the bottom, 1 at the lip
+  if (t < 0 || t > 1) return 0;
+  const inside = Math.min(1, (ramp.width / 2 - Math.abs(across)) / ramp.taper);
   if (inside <= 0) return 0;
-  const curve = ramp.type === 'jump' ? along * along : along;  // jumps curve up, lead-ins are straight
+  const curve = ramp.type === 'jump' ? t * t : t;  // jumps curve up, lead-ins are straight
   return ramp.height * curve * inside;
 }
 
-// The height you actually ride on: the hill plus any ramp.
+// The height you actually ride on: the ground plus any ramp.
 function groundHeight(x, z) {
   let extra = 0;
-  for (const ramp of RAMPS) extra = Math.max(extra, rampHeight(ramp, x, z));
+  for (const ramp of RAMPS) {
+    extra = Math.max(extra, rampShape(ramp, alongOf(ramp, x, z), acrossOf(ramp, x, z)));
+  }
   return baseHeight(x, z) + extra;
-}
-
-// A rail is a straight line between its two ends.
-function railSlope(rail) {
-  const end = rail.z - rail.length;
-  return (baseHeight(rail.x, end) - baseHeight(rail.x, rail.z)) / rail.length;
-}
-function railTop(rail, z) {
-  return baseHeight(rail.x, rail.z) + rail.height + railSlope(rail) * (rail.z - z);
 }
 
 // Random numbers that come out the same every time, so the course never changes.
@@ -158,7 +241,7 @@ function moveRider(rider, keys, dt) {
   rider.jumpWait = Math.max(0, rider.jumpWait - dt);
 
   if (rider.mode !== 'air') rider.ready = {};
-  const beforeX = rider.x, beforeY = rider.y;
+  const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
   if (rider.mode === 'snow') rideSnow(rider, keys, dt);
   else if (rider.mode === 'air') flyThroughAir(rider, keys, dt);
   else if (rider.mode === 'crash') tumble(rider, dt);
@@ -166,7 +249,7 @@ function moveRider(rider, keys, dt) {
 
   if (rider.mode !== 'rail') {
     catchRail(rider, beforeY, dt);
-    stayBesideRails(rider, beforeX);
+    stayBesideRails(rider, beforeX, beforeZ);
   }
   updateLooks(rider, keys, dt);
 }
@@ -183,12 +266,14 @@ function goForward(rider, dt) {
     rider.speed *= -0.25;
   }
 
-  // Soft edges: the snowbanks turn you along them before you reach the trees.
-  const edge = PARK_HALF_WIDTH + 2;
-  if (Math.abs(rider.x) > edge) {
-    rider.x = Math.sign(rider.x) * edge;
-    if (Math.sin(rider.heading) * rider.speed * rider.x > 0) {
-      rider.heading = ease(rider.heading, Math.round(rider.heading / Math.PI) * Math.PI, 10, dt);
+  // Soft edges: the snowbanks turn you along the street before you reach the buildings.
+  const offset = streetOffset(rider.x, rider.z);
+  if (Math.abs(offset) > EDGE) {
+    rider.x = offsetToX(Math.sign(offset) * EDGE, rider.z);
+    const angle = streetAngle(rider.z);
+    const turned = rider.heading - angle;
+    if (Math.sin(turned) * rider.speed * offset > 0) {
+      rider.heading = ease(rider.heading, angle + Math.round(turned / Math.PI) * Math.PI, 10, dt);
     }
   }
   if (rider.z > TOP_EDGE || rider.z < BOTTOM_EDGE) {
@@ -225,7 +310,7 @@ function rideSnow(rider, keys, dt) {
 
   // The hill pulls you down whichever way you face. Facing uphill you slow down,
   // stop, and then slide backwards. W pushes the way you face, even uphill.
-  const downhill = Math.cos(rider.heading);
+  const downhill = Math.max(-1.2, Math.min(1.2, -slopeAlong(rider.x, rider.z, rider.heading) / SLOPE));
   let push = braking ? 0 : PUSH * downhill;
   if (keys.KeyW && !braking) push += 7.75 - 2.25 * downhill;
   changeSpeed(rider, push, braking ? BRAKE : FRICTION, dt);
@@ -245,8 +330,9 @@ function rideSnow(rider, keys, dt) {
     rider.y = ground;
     if (rider.jumpWait > 0) {
       // Hopping off a rail's little ramp is a normal hop, so you don't fly over the rail.
-      const onLeadIn = RAMPS.some((ramp) => ramp.type !== 'jump' && rampHeight(ramp, rider.x, rider.z) > 0);
-      if (onLeadIn) rider.climb = Math.min(rider.climb, -SLOPE * Math.cos(rider.heading) * rider.speed);
+      const onLeadIn = RAMPS.some((ramp) => ramp.type !== 'jump'
+        && rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z)) > 0);
+      if (onLeadIn) rider.climb = Math.min(rider.climb, slopeAlong(rider.x, rider.z, rider.heading) * rider.speed);
       jump(rider);
     }
   }
@@ -347,7 +433,7 @@ function tumble(rider, dt) {
   const onGround = rider.y <= ground;
   if (onGround) {
     rider.y = ground;
-    rider.climb = -SLOPE * Math.cos(rider.heading) * rider.speed;
+    rider.climb = slopeAlong(rider.x, rider.z, rider.heading) * rider.speed;
   }
   rider.crashTime = Math.max(0, rider.crashTime - dt);
   if (rider.crashTime === 0 && onGround) {
@@ -366,7 +452,7 @@ function flyThroughAir(rider, keys, dt) {
 
   const ground = groundHeight(rider.x, rider.z);
   if (rider.y <= ground) {
-    const snowClimb = -SLOPE * Math.cos(rider.heading) * rider.speed;
+    const snowClimb = slopeAlong(rider.x, rider.z, rider.heading) * rider.speed;
     rider.squash = Math.min(1, Math.max(0, snowClimb - rider.climb) / 13);
     rider.y = ground;
     rider.climb = snowClimb;
@@ -377,20 +463,22 @@ function flyThroughAir(rider, keys, dt) {
 function slideRail(rider, dt) {
   const rail = rider.rail;
   // Line up with the rail, facing either down or up the hill, whichever is closer.
-  const way = Math.cos(rider.heading) >= 0 ? 1 : -1;
-  const offset = way > 0 ? 0 : Math.PI;
-  const straight = Math.round((rider.heading - offset) / FULL_TURN) * FULL_TURN + offset;
+  const way = Math.cos(rider.heading - rail.angle) >= 0 ? 1 : -1;
+  const facing = rail.angle + (way > 0 ? 0 : Math.PI);
+  const straight = Math.round((rider.heading - facing) / FULL_TURN) * FULL_TURN + facing;
   rider.heading = ease(rider.heading, straight, 12, dt);
   rider.turn = ease(rider.turn, 0, 9, dt);
   changeSpeed(rider, PUSH * way, 0, dt);
-  rider.x = ease(rider.x, rail.x, 14, dt);
-  rider.z -= way * rider.speed * dt;
-  rider.y = railTop(rail, rider.z);
-  rider.climb = railSlope(rail) * way * rider.speed;
+
+  const along = alongOf(rail, rider.x, rider.z) + way * rider.speed * dt;
+  const across = ease(acrossOf(rail, rider.x, rider.z), 0, 14, dt);
+  Object.assign(rider, spotOn(rail, along, across));
+  rider.y = railTop(rail, along);
+  rider.climb = rail.slope * way * rider.speed;
 
   if (rider.jumpWait > 0) {
     jump(rider);
-  } else if (rider.z < rail.z - rail.length || rider.z > rail.z) {
+  } else if (along < 0 || along > rail.length) {
     rider.mode = 'air';
     rider.rail = null;
   }
@@ -400,18 +488,20 @@ function slideRail(rider, dt) {
 function catchRail(rider, beforeY, dt) {
   if (rider.mode !== 'air') return;
   for (const rail of RAILS) {
-    if (rider.z > rail.z || rider.z < rail.z - rail.length) continue;
-    if (Math.abs(rider.x - rail.x) > 1) continue;
-    const top = railTop(rail, rider.z);
-    const goingDown = rider.climb <= railSlope(rail) * Math.cos(rider.heading) * rider.speed;
+    const along = alongOf(rail, rider.x, rider.z);
+    if (along < 0 || along > rail.length) continue;
+    if (Math.abs(acrossOf(rail, rider.x, rider.z)) > 1) continue;
+    const top = railTop(rail, along);
+    const turned = Math.cos(rider.heading - rail.angle);
+    const goingDown = rider.climb <= rail.slope * turned * rider.speed;
     const landing = goingDown && beforeY >= top - 0.3 && rider.y <= top + 0.05;
-    const rollingOn = rail.z - rider.z < 0.5 && Math.abs(rider.y - top) < 0.35 && rider.climb < 2;
+    const rollingOn = along < 0.5 && Math.abs(rider.y - top) < 0.35 && rider.climb < 2;
     if (landing || rollingOn) {
       rider.y = top;
       if (landedUpright(rider, true)) {
         rider.mode = 'rail';
         rider.rail = rail;
-        rider.speed *= Math.max(0.4, Math.abs(Math.cos(rider.heading)));
+        rider.speed *= Math.max(0.4, Math.abs(turned));
       }
       return;
     }
@@ -419,14 +509,16 @@ function catchRail(rider, beforeY, dt) {
 }
 
 // Rails are solid, so you slide along beside one instead of going through it.
-function stayBesideRails(rider, beforeX) {
-  const GAP = 0.55;
+function stayBesideRails(rider, beforeX, beforeZ) {
   if (rider.mode === 'rail') return;
   for (const rail of RAILS) {
-    if (rider.z > rail.z || rider.z < rail.z - rail.length) continue;
-    if (rider.y > railTop(rail, rider.z) - 0.3) continue;
-    if (Math.abs(rider.x - rail.x) < GAP || (rider.x - rail.x) * (beforeX - rail.x) < 0) {
-      rider.x = rail.x + (beforeX < rail.x ? -GAP : GAP);
+    const along = alongOf(rail, rider.x, rider.z);
+    if (along < 0 || along > rail.length) continue;
+    if (rider.y > railTop(rail, along) - 0.3) continue;
+    const gap = rail.halfWidth + 0.45;
+    const across = acrossOf(rail, rider.x, rider.z), was = acrossOf(rail, beforeX, beforeZ);
+    if (Math.abs(across) < gap || across * was < 0) {
+      Object.assign(rider, spotOn(rail, along, was < 0 ? -gap : gap));
     }
   }
 }
@@ -454,7 +546,7 @@ function updateLooks(rider, keys, dt) {
   else if (rider.mode !== 'air') rider.flip = ease(rider.flip, 0, 8, dt);
 
   // Tip the board to match the snow or the rail, and level out in the air.
-  let pitch = -SLOPE * Math.cos(rider.heading);
+  let pitch = slopeAlong(rider.x, rider.z, rider.heading);
   if (rider.mode !== 'air' && Math.abs(rider.speed) > 1) pitch = Math.max(-0.6, Math.min(0.6, rider.climb / rider.speed));
   let tilt = 0;
   if (onSnow) {
@@ -645,24 +737,30 @@ function addSky(THREE, scene) {
   return sky;
 }
 
-// The snow ramps and the metal rails.
+// The snow ramps, handrails with stairs, ledges and rails.
 function addCourse(THREE, scene) {
-  const snow = new THREE.MeshLambertMaterial({ color: '#dfe9f3', side: THREE.DoubleSide });
-  const lipPaint = new THREE.MeshStandardMaterial({ color: '#c4472f', roughness: 0.7 });
-  const railPaint = new THREE.MeshStandardMaterial({ color: '#b23a55', roughness: 0.35, metalness: 0.25 });
-  const postPaint = new THREE.MeshStandardMaterial({ color: '#4b5360', roughness: 0.6 });
+  const snow = new THREE.MeshLambertMaterial({ color: '#eef4fa', side: THREE.DoubleSide });
+  const solid = (color, roughness = 0.7, metalness = 0) =>
+    new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const lipPaint = solid('#c4472f'), steel = solid('#59616c', 0.35, 0.3), red = solid('#b23a55', 0.35, 0.25);
+  const concrete = solid('#8d8f92', 0.9), stairs = solid('#a3a5a8', 0.9);
+  const add = (shape, material) => {
+    const mesh = new THREE.Mesh(shape, material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    scene.add(mesh);
+    return mesh;
+  };
 
   for (const ramp of RAMPS) {
     // A grid over the ramp, with one last row dropping straight down at the lip.
     const ACROSS = 24, ALONG = 16;
     const spots = [], triangles = [];
     for (let row = 0; row <= ALONG + 1; row++) {
-      const z = ramp.z - Math.min(1, row / ALONG) * ramp.length;
+      const along = Math.min(1, row / ALONG) * ramp.length;
       for (let i = 0; i <= ACROSS; i++) {
-        const x = ramp.x + (i / ACROSS - 0.5) * ramp.width;
-        // Exact at the lip, where rounding could otherwise miss the ramp.
-        const safeZ = Math.max(z, ramp.z - ramp.length + 1e-6);
-        const extra = row > ALONG ? -0.3 : rampHeight(ramp, x, safeZ) + 0.02;
+        const across = (i / ACROSS - 0.5) * ramp.width;
+        const { x, z } = spotOn(ramp, along, across);
+        const extra = row > ALONG ? -0.3 : rampShape(ramp, along, across) + 0.02;
         spots.push(x, baseHeight(x, z) + extra, z);
         if (row <= ALONG && i < ACROSS) {
           const a = row * (ACROSS + 1) + i, b = a + ACROSS + 1;
@@ -675,48 +773,58 @@ function addCourse(THREE, scene) {
     shape.setIndex(triangles);
     shape = shape.toNonIndexed();  // keeps the edges crisp
     shape.computeVertexNormals();
-    const hill = new THREE.Mesh(shape, snow);
-    hill.castShadow = hill.receiveShadow = true;
-    scene.add(hill);
+    add(shape, snow);
 
     if (ramp.type === 'jump') {
       // A bright stripe along the lip, so you can see where to take off.
-      const flat = ramp.width - ramp.taper * 2;
-      const stripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, flat, 6, 12), lipPaint);
-      const z = ramp.z - ramp.length;
-      stripe.rotation.z = Math.PI / 2;
-      stripe.position.set(ramp.x, baseHeight(ramp.x, z) + ramp.height, z);
-      scene.add(stripe);
+      const { x, z } = spotOn(ramp, ramp.length, 0);
+      const stripe = add(new THREE.CapsuleGeometry(0.13, ramp.width - ramp.taper * 2, 6, 12), lipPaint);
+      stripe.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(ramp.cos, 0, ramp.sin));
+      stripe.position.set(x, baseHeight(x, z) + ramp.height, z);
     }
   }
 
   for (const rail of RAILS) {
-    const middle = rail.z - rail.length / 2;
-    const slope = railSlope(rail);
-    const bar = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.11, rail.length * Math.hypot(1, slope), 6, 14), railPaint
-    );
-    bar.quaternion.setFromUnitVectors(
-      new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, slope, -1).normalize()
-    );
-    bar.position.set(rail.x, railTop(rail, middle) - 0.11, middle);
-    bar.castShadow = true;
-    scene.add(bar);
+    const long = rail.length * Math.hypot(1, rail.slope);
+    const forward = new THREE.Vector3(rail.sin, rail.slope, -rail.cos).normalize();
+    const right = new THREE.Vector3(rail.cos, 0, rail.sin);
+    const up = new THREE.Vector3().crossVectors(right, forward);
+    const tilt = new THREE.Matrix4().makeBasis(right, up, forward.clone().negate());
+    // Puts a mesh part of the way along the rail, some distance below the top.
+    const put = (mesh, along, below, tilted) => {
+      const { x, z } = spotOn(rail, along, 0);
+      mesh.position.set(x, railTop(rail, along) - below, z);
+      if (tilted) mesh.quaternion.setFromRotationMatrix(tilt);
+      else mesh.rotation.y = -rail.angle;
+    };
 
-    const posts = Math.round(rail.length / 6);
+    if (rail.type === 'ledge') {
+      put(add(new THREE.BoxGeometry(0.8, 1.4, long), concrete), rail.length / 2, 0.72, true);
+      put(add(new THREE.BoxGeometry(0.86, 0.1, long + 0.04), steel), rail.length / 2, 0.05, true);
+      continue;
+    }
+
+    const metal = rail.type === 'handrail' ? steel : red;
+    put(add(new THREE.CapsuleGeometry(0.1, long, 6, 14).rotateX(Math.PI / 2), metal), rail.length / 2, 0.1, true);
+    const posts = Math.round(rail.length / (rail.type === 'handrail' ? 3 : 6));
     for (let i = 0; i <= posts; i++) {
-      const z = rail.z - 0.6 - (i / posts) * (rail.length - 1.2);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, rail.height + 0.3, 10), postPaint);
-      post.position.set(rail.x, railTop(rail, z) - 0.15 - (rail.height + 0.3) / 2, z);
-      post.castShadow = true;
-      scene.add(post);
+      const along = 0.6 + (i / posts) * (rail.length - 1.2);
+      const tall = rail.height + 0.3;
+      put(add(new THREE.CylinderGeometry(0.06, 0.06, tall, 10), metal), along, 0.15 + tall / 2, false);
+    }
+    if (rail.type === 'handrail') {
+      // Stairs under the handrail. Each step is flat, so they stick out of the slope.
+      const STEP_LENGTH = 0.8;
+      for (let along = 0; along < rail.length - 0.1; along += STEP_LENGTH) {
+        const step = add(new THREE.BoxGeometry(3, 0.5, STEP_LENGTH), stairs);
+        put(step, along + STEP_LENGTH / 2, rail.height + 0.25 - 0.06, false);
+      }
     }
   }
 }
 
 // Faint lines across the snow, so you can feel how fast you're going.
-function makeSnowLines(THREE, width, length) {
-  const TILE = 24;  // metres covered by one copy of the picture
+function makeSnowLines(THREE) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 512;
   const paint = canvas.getContext('2d');
@@ -747,33 +855,320 @@ function makeSnowLines(THREE, width, length) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(width / TILE, length / TILE);
   texture.anisotropy = 8;
   return texture;
 }
 
 function addSnow(THREE, scene) {
-  const length = COURSE_LENGTH + 500;
-  const geometry = new THREE.PlaneGeometry(300, length, 150, 850);
-  geometry.rotateX(-Math.PI / 2);
-  geometry.translate(0, 0, 100 - length / 2);
+  // A grid that bends with the street, with smaller squares near the middle.
+  const across = [];
+  for (let offset = 0; offset < 24; offset += 1) across.push(offset);
+  for (let offset = 24; offset < 62; offset += 4) across.push(offset);
+  for (let offset = 62; offset <= 230; offset += 7) across.push(offset);
+  const offsets = [...across.slice(1).map((offset) => -offset).reverse(), ...across];
+  const top = 100, rows = (COURSE_LENGTH + 550) / 2;
 
-  const points = geometry.attributes.position;
-  for (let i = 0; i < points.count; i++) {
-    points.setY(i, baseHeight(points.getX(i), points.getZ(i)));
+  const spots = [], pictureSpots = [], colors = [], triangles = [];
+  const streetColor = new THREE.Color('#d3dae1'), snowColor = new THREE.Color('#f3f7fb');
+  const color = new THREE.Color();
+  for (let row = 0; row <= rows; row++) {
+    const z = top - row * 2;
+    offsets.forEach((offset, i) => {
+      const x = offsetToX(offset, z);
+      spots.push(x, baseHeight(x, z), z);
+      pictureSpots.push(x / 24, z / 24);
+      color.copy(streetColor).lerp(snowColor, smooth(13.5, 16.5, Math.abs(offset)));
+      colors.push(color.r, color.g, color.b);
+      if (row < rows && i < offsets.length - 1) {
+        const a = row * offsets.length + i, b = a + offsets.length;
+        triangles.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    });
   }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(spots, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(pictureSpots, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(triangles);
   geometry.computeVertexNormals();
 
   const snow = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({
-    color: '#f3f7fb',
-    map: makeSnowLines(THREE, 300, length),
+    vertexColors: true, side: THREE.DoubleSide, map: makeSnowLines(THREE),
   }));
   snow.receiveShadow = true;
   scene.add(snow);
 }
 
-function addTrees(THREE, scene) {
-  const COUNT = 900;
+// ---------- The town ----------
+// Draws many copies of something made from a few parts, which is much faster
+// than adding every copy on its own.
+function addCopies(THREE, scene, parts, places, colors) {
+  for (const { shape, material, tinted } of parts) {
+    const mesh = new THREE.InstancedMesh(shape, material, places.length);
+    places.forEach((place, i) => {
+      mesh.setMatrixAt(i, place);
+      if (tinted && colors) mesh.setColorAt(i, colors[i]);
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+  }
+}
+
+// Paints a wall with windows. Returns the wall, plus a picture of only the glowing windows.
+function paintWall(THREE, random, { width, floors, style, color, shop }) {
+  const METRE = 32, FLOOR = 3.2 * METRE;
+  const wall = document.createElement('canvas'), glow = document.createElement('canvas');
+  wall.width = glow.width = Math.round(width * METRE);
+  wall.height = glow.height = Math.round(floors * FLOOR);
+  const w = wall.getContext('2d'), g = glow.getContext('2d');
+  w.fillStyle = color;
+  w.fillRect(0, 0, wall.width, wall.height);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, wall.width, wall.height);
+
+  if (style === 'brick') {
+    for (let y = 0, row = 0; y < wall.height; y += 7, row++) {
+      for (let x = row % 2 ? -8 : 0; x < wall.width; x += 16) {
+        w.fillStyle = random() < 0.5 ? `rgba(0,0,0,${random() * 0.2})` : `rgba(255,220,190,${random() * 0.13})`;
+        w.fillRect(x, y, 15, 6);
+      }
+    }
+  } else if (style === 'wood') {
+    for (let y = 0; y < wall.height; y += 9) {
+      w.fillStyle = `rgba(0,0,0,${0.16 + random() * 0.1})`;
+      w.fillRect(0, y, wall.width, 2);
+    }
+  } else {
+    for (let i = 0; i < 1500; i++) {
+      w.fillStyle = `rgba(0,0,0,${random() * 0.07})`;
+      w.fillRect(random() * wall.width, random() * wall.height, 4, 3);
+    }
+  }
+
+  const pane = (x, y, wide, tall, lit) => {
+    w.fillStyle = '#e8e2d4';
+    w.fillRect(x - 4, y - 4, wide + 8, tall + 8);
+    const shade = w.createLinearGradient(0, y, 0, y + tall);
+    shade.addColorStop(0, lit ? '#ffd98c' : '#5d7387');
+    shade.addColorStop(1, lit ? '#e9a24c' : '#2c3a48');
+    w.fillStyle = shade;
+    w.fillRect(x, y, wide, tall);
+    if (lit) {
+      g.fillStyle = '#ffb65c';
+      g.fillRect(x, y, wide, tall);
+    }
+    w.fillStyle = '#e8e2d4';
+    w.fillRect(x + wide / 2 - 1.5, y, 3, tall);
+    w.fillRect(x, y + tall * 0.45, wide, 3);
+    w.fillStyle = '#f6fafd';  // snow on the window sill
+    w.fillRect(x - 6, y + tall + 2, wide + 12, 6);
+  };
+
+  const columns = Math.max(2, Math.round(width / 2.9));
+  for (let floor = 0; floor < floors; floor++) {
+    const y = wall.height - (floor + 1) * FLOOR;
+    if (floor === 0 && shop) {
+      // Big shop windows with a door in the middle.
+      const middle = wall.width / 2, side = middle - 34 - 22;
+      pane(18, y + 26, side, 56, true);
+      pane(middle + 38, y + 26, side, 56, true);
+      w.fillStyle = '#3b2a22';
+      w.fillRect(middle - 19, y + 24, 38, FLOOR - 24);
+      w.fillStyle = '#ffcf83';
+      w.fillRect(middle - 11, y + 32, 22, 30);
+      continue;
+    }
+    for (let i = 0; i < columns; i++) {
+      const x = ((i + 0.5) / columns) * wall.width - 17;
+      pane(x, y + 24, 34, 48, random() < 0.45);
+    }
+  }
+
+  const toTexture = (canvas) => {
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    return texture;
+  };
+  return new THREE.MeshLambertMaterial({
+    map: toTexture(wall), emissiveMap: toTexture(glow), emissive: '#ffffff', emissiveIntensity: 0.55,
+  });
+}
+
+function addTown(THREE, scene) {
+  const random = makeRandom(2024);
+  const paint = (color) => new THREE.MeshLambertMaterial({ color });
+  const snow = paint('#f1f6fb'), stone = paint('#6d6f74'), dark = paint('#2b2e35');
+  const block = (w, h, d, x, y, z, tiltZ = 0, tiltX = 0) =>
+    new THREE.BoxGeometry(w, h, d).rotateZ(tiltZ).rotateX(tiltX).translate(x, y, z);
+
+  // ----- Buildings: the front faces the street, and y = 0 is the doorstep -----
+  const kinds = [
+    { width: 10, depth: 11, floors: 3, style: 'brick', color: '#86493b', roof: 'flat',  awning: '#2f5d50' },
+    { width: 9,  depth: 11, floors: 2, style: 'wood',  color: '#53707f', roof: 'point', awning: '#a33b32' },
+    { width: 12, depth: 12, floors: 4, style: 'brick', color: '#6b4038', roof: 'flat',  awning: '#c28a2e' },
+    { width: 9,  depth: 10, floors: 3, style: 'plain', color: '#c2a574', roof: 'point', awning: '#3a4a78' },
+    { width: 11, depth: 12, floors: 2, style: 'wood',  color: '#7c3b33', roof: 'point', awning: '#e0d6c2' },
+    { width: 10, depth: 11, floors: 4, style: 'plain', color: '#8f9aa0', roof: 'flat',  awning: '#7b2f3d' },
+    { width: 9,  depth: 11, floors: 3, style: 'wood',  color: '#76866a', roof: 'point', awning: '#b5652f' },
+    { width: 12, depth: 12, floors: 3, style: 'brick', color: '#9a604a', roof: 'flat',  awning: '#35506b' },
+  ];
+  for (const kind of kinds) {
+    const { width: w, depth: d, floors, color } = kind;
+    const tall = floors * 3.2;
+    const front = paintWall(THREE, random, { ...kind, shop: true });
+    const side = paintWall(THREE, random, { ...kind, width: d, shop: false });
+    kind.places = [];
+    kind.parts = [
+      { shape: block(w, tall, d, 0, tall / 2, 0), material: [side, side, dark, dark, front, side] },
+      { shape: block(w + 0.2, 8, d + 0.2, 0, -4, 0), material: stone },
+      { shape: block(w * 0.86, 0.12, 1.3, 0, 2.75, d / 2 + 0.55, 0, 0.35), material: paint(kind.awning) },
+      { shape: block(w * 0.86, 0.14, 1.1, 0, 2.9, d / 2 + 0.5, 0, 0.35), material: snow },
+    ];
+    if (kind.roof === 'flat') {
+      kind.parts.push({ shape: block(w + 0.5, 0.5, d + 0.5, 0, tall + 0.2, 0), material: dark });
+      kind.parts.push({ shape: block(w + 0.3, 0.4, d + 0.3, 0, tall + 0.62, 0), material: snow });
+    } else {
+      const rise = w * 0.42;
+      const gable = new THREE.Shape([
+        new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, rise),
+      ]);
+      kind.parts.push({
+        shape: new THREE.ExtrudeGeometry(gable, { depth: d, bevelEnabled: false }).translate(0, tall, -d / 2),
+        material: paint(color),
+      });
+      const lean = Math.atan2(rise, w / 2), long = Math.hypot(rise, w / 2) + 0.9;
+      for (const sign of [-1, 1]) {
+        const x = sign * (w / 4 + 0.25), y = tall + rise / 2 - 0.05;
+        kind.parts.push({ shape: block(long, 0.18, d + 1.2, x, y + 0.08, 0, -sign * lean), material: dark });
+        kind.parts.push({ shape: block(long - 0.1, 0.38, d + 1.1, x, y + 0.36, 0, -sign * lean), material: snow });
+      }
+      kind.parts.push({ shape: block(0.9, 2.6, 0.9, w * 0.24, tall + rise * 0.8, -d * 0.2), material: stone });
+      kind.parts.push({ shape: block(1.05, 0.3, 1.05, w * 0.24, tall + rise * 0.8 + 1.4, -d * 0.2), material: snow });
+    }
+  }
+
+  const upright = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+  // A spot next to the street, standing straight up and facing the street.
+  const facingStreet = (offset, z, y) => {
+    const angle = streetAngle(z), sign = Math.sign(offset);
+    const turn = Math.atan2(-sign * Math.cos(angle), -sign * Math.sin(angle));
+    return new THREE.Matrix4().compose(
+      new THREE.Vector3(offsetToX(offset, z), y, z),
+      new THREE.Quaternion().setFromAxisAngle(upright, turn), one
+    );
+  };
+  // A spot next to the street, tilted to match the hill and pointing along the street.
+  const alongStreet = (offset, z, lift = 0) => {
+    const angle = streetAngle(z), x = offsetToX(offset, z);
+    const forward = new THREE.Vector3(Math.sin(angle), -SLOPE, -Math.cos(angle)).normalize();
+    const right = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
+    const up = new THREE.Vector3().crossVectors(right, forward);
+    return new THREE.Matrix4().makeBasis(right, up, forward.negate())
+      .setPosition(x, baseHeight(x, z) + lift, z);
+  };
+
+  // Walk down both sides of the street, putting up buildings and leaving a few gaps.
+  const treeSpots = [], fences = [];
+  for (const row of [{ front: 22.5, gap: 0.14 }, { front: 43, gap: 0.35 }]) {
+    for (const sign of [-1, 1]) {
+      let z = 85, last = -1;
+      while (z > -COURSE_LENGTH - 380) {
+        let pick = Math.floor(random() * kinds.length);
+        if (pick === last) pick = (pick + 1) % kinds.length;
+        last = pick;
+        const kind = kinds[pick];
+        const isGap = random() < row.gap;
+        const room = (isGap ? 8 : kind.width) + 0.8 + (random() < 0.3 ? 1.5 : 0);
+
+        // Buildings on the inside of a turn need more street, so they don't bump together.
+        const bend = (streetAngle(z - 6) - streetAngle(z + 6)) / 12 * Math.cos(streetAngle(z));
+        const squeeze = Math.max(0.3, 1 - bend * sign * row.front);
+        const step = room / squeeze * Math.cos(streetAngle(z));
+        const middle = z - step / 2;
+        z -= step;
+
+        if (isGap) {
+          treeSpots.push({ offset: sign * (row.front + 5), z: middle });
+          if (row.front < 30) fences.push(alongStreet(sign * 22, middle));
+          continue;
+        }
+        const along = kind.width / 2 * Math.cos(streetAngle(middle));
+        const doorstep = Math.max(
+          baseHeight(offsetToX(sign * row.front, middle + along), middle + along),
+          baseHeight(offsetToX(sign * row.front, middle - along), middle - along)
+        );
+        kind.places.push(facingStreet(sign * (row.front + kind.depth / 2), middle, doorstep));
+      }
+    }
+  }
+  for (const kind of kinds) addCopies(THREE, scene, kind.parts, kind.places);
+
+  // ----- Wooden fences across the gaps -----
+  const wood = paint('#6a4c36');
+  const fenceParts = [0.5, 0.95].map((y) => ({ shape: block(0.08, 0.14, 7.4, 0, y, 0), material: wood }));
+  for (const z of [-3.6, -1.2, 1.2, 3.6]) fenceParts.push({ shape: block(0.16, 1.6, 0.16, 0, 0.45, z), material: wood });
+  fenceParts.push({ shape: block(0.16, 0.08, 7.4, 0, 1.06, 0), material: snow });
+  addCopies(THREE, scene, fenceParts, fences);
+
+  // ----- Street lamps and parked cars -----
+  const lamps = [], cars = [], carColors = [];
+  const carPaints = ['#a8322d', '#2f4f74', '#3b3f45', '#c9ccd0', '#46684f', '#c08a35'];
+  for (let z = 60, i = 0; z > -COURSE_LENGTH - 250; z -= 13, i++) {
+    const sign = i % 2 ? 1 : -1;
+    lamps.push(facingStreet(sign * 20.6, z, baseHeight(offsetToX(sign * 20.6, z), z)));
+    if (random() < 0.6) {
+      cars.push(alongStreet(-sign * 18.4, z + random() * 4, -0.05));
+      carColors.push(new THREE.Color(carPaints[Math.floor(random() * carPaints.length)]));
+    }
+  }
+  const lampGlow = new THREE.MeshBasicMaterial({ color: '#ffdf9e' });
+  addCopies(THREE, scene, [
+    { shape: new THREE.CylinderGeometry(0.07, 0.1, 5.6, 8).translate(0, 2.6, 0), material: dark },
+    { shape: block(0.08, 0.08, 1.5, 0, 5.3, 0.7), material: dark },
+    { shape: block(0.34, 0.46, 0.34, 0, 4.98, 1.4), material: lampGlow },
+    { shape: block(0.5, 0.12, 0.5, 0, 5.28, 1.4), material: snow },
+  ], lamps);
+
+  const carParts = [
+    { shape: block(1.8, 0.62, 4.2, 0, 0.66, 0), material: paint('#ffffff'), tinted: true },
+    { shape: block(1.56, 0.55, 2.2, 0, 1.22, 0.2), material: dark },
+    { shape: block(1.62, 0.2, 2.3, 0, 1.58, 0.2), material: snow },
+    { shape: block(1.66, 0.12, 0.95, 0, 1.02, -1.55), material: snow },
+  ];
+  for (const x of [-0.86, 0.86]) for (const z of [-1.3, 1.3]) {
+    carParts.push({ shape: new THREE.CylinderGeometry(0.36, 0.36, 0.24, 14).rotateZ(Math.PI / 2).translate(x, 0.38, z), material: dark });
+  }
+  addCopies(THREE, scene, carParts, cars, carColors);
+
+  // ----- Strings of lights over the turns, where nobody is flying past -----
+  const bulbs = [];
+  for (const down of [20, 180, 200, 365, 385, 555, 575, 750, 770, 920, 935, 1100]) {
+    const z = -down, angle = streetAngle(z);
+    const height = baseHeight(streetX(z), z) + 8.5;
+    const wire = [];
+    for (let i = 0; i <= 28; i++) {
+      const t = i / 14 - 1;  // -1 on the left side, 1 on the right side
+      const spot = new THREE.Vector3(
+        streetX(z) + Math.cos(angle) * t * 23, height - 2 * (1 - t * t), z + Math.sin(angle) * t * 23
+      );
+      wire.push(spot);
+      bulbs.push(new THREE.Matrix4().setPosition(spot.x, spot.y - 0.14, spot.z));
+    }
+    scene.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(wire), new THREE.LineBasicMaterial({ color: '#2b2e35' })
+    ));
+  }
+  addCopies(THREE, scene, [
+    { shape: new THREE.SphereGeometry(0.13, 8, 6), material: new THREE.MeshBasicMaterial({ color: '#ffd27a' }) },
+  ], bulbs);
+
+  return treeSpots;
+}
+
+function addTrees(THREE, scene, townSpots) {
+  const COUNT = 900;  // trees on the hillsides behind the town
   const random = makeRandom(42);
 
   // Each tree is a trunk plus six layers of branches, each with some snow on top.
@@ -798,10 +1193,11 @@ function addTrees(THREE, scene) {
   }
 
   const spots = [];
-  for (let i = 0; i < COUNT; i++) {
+  for (let i = 0; i < COUNT + townSpots.length; i++) {
+    const inTown = townSpots[i - COUNT];  // trees in the gaps between buildings
     const side = random() < 0.5 ? -1 : 1;
-    const x = side * (PARK_HALF_WIDTH + 6 + Math.pow(random(), 1.4) * 95);
-    const z = 60 - random() * (COURSE_LENGTH + 400);
+    const z = inTown ? inTown.z : 90 - random() * (COURSE_LENGTH + 520);
+    const x = offsetToX(inTown ? inTown.offset : side * (66 + Math.pow(random(), 1.2) * 130), z);
     const size = 0.8 + random() * 1.1;
     spots.push(new THREE.Matrix4().compose(
       new THREE.Vector3(x, groundHeight(x, z) - 0.3, z),
@@ -813,7 +1209,7 @@ function addTrees(THREE, scene) {
   for (const part of parts) {
     part.shape.translate(0, part.y, 0);
     const mesh = new THREE.InstancedMesh(
-      part.shape, new THREE.MeshLambertMaterial({ color: part.color, flatShading: true }), COUNT
+      part.shape, new THREE.MeshLambertMaterial({ color: part.color, flatShading: true }), spots.length
     );
     spots.forEach((spot, i) => {
       mesh.setMatrixAt(i, spot);
@@ -840,13 +1236,13 @@ function start(THREE) {
 
   scene.add(new THREE.HemisphereLight('#d3e4f5', '#b4c4d8', 1.9));
   const sunlight = new THREE.DirectionalLight('#ffedd0', 2.4);
-  sunlight.position.set(-330, 270, -250);
+  sunlight.position.set(-330, 420, -250);
   scene.add(sunlight, sunlight.target);
 
   // Real shadows, only worked out near the rider to keep the game fast.
   sunlight.castShadow = true;
-  sunlight.shadow.mapSize.set(2048, 2048);
-  Object.assign(sunlight.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 320 });
+  sunlight.shadow.mapSize.set(4096, 4096);
+  Object.assign(sunlight.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 1, far: 420 });
   sunlight.shadow.bias = -0.0004;
   sunlight.shadow.normalBias = 0.05;
   const sunDirection = sunlight.position.clone().normalize();
@@ -854,14 +1250,15 @@ function start(THREE) {
     // Moving in steps keeps the edges of the shadows from shimmering.
     const snap = (value) => Math.round(value / 8) * 8;
     sunlight.target.position.set(
-      snap(view.x + Math.sin(angle) * 25), snap(view.y), snap(view.z - Math.cos(angle) * 25)
+      snap(view.x + Math.sin(angle) * 60), snap(view.y), snap(view.z - Math.cos(angle) * 60)
     );
-    sunlight.position.copy(sunlight.target.position).addScaledVector(sunDirection, 160);
+    sunlight.position.copy(sunlight.target.position).addScaledVector(sunDirection, 200);
   }
 
   const sky = addSky(THREE, scene);
   addSnow(THREE, scene);
-  addTrees(THREE, scene);
+  const townTrees = addTown(THREE, scene);
+  addTrees(THREE, scene, townTrees);
   addCourse(THREE, scene);
 
   const rider = makeRider();
@@ -878,8 +1275,11 @@ function start(THREE) {
     angle += (difference - Math.round(difference / FULL_TURN) * FULL_TURN) * (1 - Math.exp(-3.5 * dt));
     const ground = baseHeight(view.x, view.z);
     const lift = view.y - ground;  // how far above the hill the rider is
-    const x = view.x - Math.sin(angle) * 6;
     const z = view.z + Math.cos(angle) * 6;
+    let x = view.x - Math.sin(angle) * 6;
+    // Keep the camera over the street, so it never ends up inside a building.
+    const offset = streetOffset(x, z);
+    if (Math.abs(offset) > 19) x = offsetToX(Math.sign(offset) * 19, z);
     cameraSpot.set(x, Math.max(baseHeight(x, z) + 3.2 + lift * 0.7, groundHeight(x, z) + 1.5), z);
     camera.position.lerp(cameraSpot, 1 - Math.exp(-9 * dt));
     const lookX = view.x + Math.sin(angle) * 8, lookZ = view.z - Math.cos(angle) * 8;
