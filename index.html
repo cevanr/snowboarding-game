@@ -41,12 +41,19 @@
     --paint: #1d3f8f; font-size: 46px; transform: rotate(-2deg);
   }
   #finish {
-    position: fixed; left: 50%; top: 24%; pointer-events: none; text-align: center;
+    position: fixed; left: 50%; top: 14%; pointer-events: none; text-align: center;
     --paint: #d4262c; font-size: 84px; opacity: 0;
     transform: translateX(-50%) rotate(-3deg) scale(1.5); transition: opacity 0.25s, transform 0.25s;
   }
   #finish.shown { opacity: 1; transform: translateX(-50%) rotate(-3deg); }
   #finish .final { display: block; font-size: 0.55em; }
+  #finish .hint { display: block; font-size: 0.36em; }
+  #restart {
+    position: fixed; left: 50%; bottom: 12%; pointer-events: none; visibility: hidden;
+    --paint: #1f55c4; transform: translateX(-50%) rotate(-2deg);
+  }
+  #restart.shown { visibility: visible; }
+  #restart b { display: block; height: 14px; border-radius: 7px; background: var(--paint); transform-origin: left; }
 </style>
 </head>
 <body>
@@ -54,6 +61,7 @@
 <div id="score" class="paint"></div>
 <div id="tricks"><div class="paint doing"></div></div>
 <div id="finish" class="paint"></div>
+<div id="restart" class="paint">Keep holding R to restart<b></b></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <filter id="rough" x="-10%" y="-30%" width="120%" height="190%">
     <feTurbulence type="fractalNoise" baseFrequency="0.045 0.09" numOctaves="3" seed="4" result="noise"/>
@@ -1509,7 +1517,7 @@ function makeTrickLabels() {
   };
   newPaint();
 
-  return function showTricks(rider) {
+  function showTricks(rider) {
     for (const { name, points, crashed } of rider.results.splice(0)) {
       const label = document.createElement('div');
       label.className = crashed ? 'paint crashed' : 'paint';
@@ -1548,10 +1556,43 @@ function makeTrickLabels() {
     if (rider.finished && !finish.hasChildNodes()) {
       paintWords(finish, '', 'Finish!');
       paintWords(finish, 'final', `Final score ${rider.score.toLocaleString('en-US')}`);
+      paintWords(finish, 'hint', 'Hold R to ride again');
       addDrips(finish);
     }
     // Hide the message if you ride back up the hill.
     finish.classList.toggle('shown', rider.finished && isFinished(rider));
+  }
+
+  // Wipes off all the paint for a new run. The score repaints itself as 0.
+  function clearTricks() {
+    for (const label of [...box.children]) if (label !== doing) label.remove();
+    finish.replaceChildren();
+    finish.classList.remove('shown');
+  }
+  return { showTricks, clearTricks };
+}
+
+// Calls restart after R has been held for 2 seconds, and fills a bar while you wait.
+function makeRestartKey(restart) {
+  const HOLD_TIME = 2000;  // thousandths of a second
+  const box = document.getElementById('restart'), bar = box.querySelector('b');
+  let since = null;        // when R was pressed
+  let done = false;        // so one long hold only restarts once
+  return function checkRestart(now) {
+    if (!keys.KeyR) {
+      since = null;
+      done = false;
+    } else if (since === null) {
+      since = now;
+    }
+    const held = since === null || done ? 0 : Math.min(1, (now - since) / HOLD_TIME);
+    box.classList.toggle('shown', held > 0.08);  // a quick tap doesn't show anything
+    bar.style.transform = `scaleX(${held})`;
+    if (held === 1) {
+      done = true;
+      box.classList.remove('shown');
+      restart();
+    }
   };
 }
 
@@ -1598,7 +1639,7 @@ function start(THREE) {
 
   const rider = makeRider();
   const showRider = addRider(THREE, scene);
-  const showTricks = makeTrickLabels();
+  const { showTricks, clearTricks } = makeTrickLabels();
 
   // The camera floats behind the rider and catches up smoothly.
   const cameraSpot = new THREE.Vector3();
@@ -1635,9 +1676,17 @@ function start(THREE) {
   let lastTime = null;
   let waiting = 0;                // time that hasn't been turned into movement yet
   let before = { ...rider };      // where the rider was one step ago
+  const checkRestart = makeRestartKey(() => {
+    Object.assign(rider, makeRider());  // back to the top with everything reset
+    before = { ...rider };
+    waiting = 0;
+    clearTricks();
+    followRider(rider, Infinity);       // jump the camera straight there
+  });
   renderer.setAnimationLoop((now) => {
     const dt = lastTime === null ? 0 : Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
+    checkRestart(now);
 
     waiting += dt;
     while (waiting >= STEP) {
