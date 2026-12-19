@@ -16,7 +16,10 @@ It should feel similar to the game CORK7. The best parts to borrow are:
 - One set course, about 1 minute long
 - You can ride in any direction: across the hill, back up it, or backwards
 - A winding street through a winter town, with shops, street lamps, parked cars and strings of lights
-- 11 features: snow jumps, stair handrails, ledges and a rail
+- 22 features, many side by side so you can pick your own line
+  - Jumps: regular, kicker, tabletop, gap and rollers
+  - Rails: stair handrail, straight, double, kink, rainbow and log
+  - Boxes: concrete ledge, wide box and peak box
 - Your final score shows at the bottom, and your best score is saved
 
 ## Tricks

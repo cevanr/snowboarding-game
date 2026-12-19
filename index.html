@@ -217,7 +217,23 @@ function slopeAlong(x, z, heading) {
 // ---------- The course ----------
 // Move things around by changing these numbers (all in metres).
 // down is how far down the hill it starts, and side is left (-) or right (+) of the middle.
+// Jumps:  jump, kicker (small and steep), tabletop (flat on top), gap (clear the hole and
+//         land on the far side), rollers (a row of bumps)
+// Rails:  handrail (over stairs), rail, double (two bars), kink (changes angle twice),
+//         rainbow (an arch), log
+// Boxes:  ledge (concrete), box (wide and easy), peak (up one side and down the other)
 const COURSE = [
+  { type: 'rollers',  down: 30,  side: 9,  length: 36, width: 9,  height: 0.8 },
+  { type: 'tabletop', down: 80,  side: -10.3, length: 38, width: 8, height: 2 },
+  { type: 'kicker',   down: 92,  side: 10.5, length: 7, width: 6, height: 2.1 },
+  { type: 'box',      down: 142, side: 5,  length: 18, height: 0.6 },
+  { type: 'rainbow',  down: 234, side: -8, length: 18, height: 0.6 },
+  { type: 'gap',      down: 280, side: -10, length: 10, width: 8, height: 2.2 },
+  { type: 'double',   down: 415, side: 0,  length: 24, height: 0.8 },
+  { type: 'log',      down: 500, side: 11, length: 16, height: 0.5 },
+  { type: 'kink',     down: 608, side: -6, length: 30, height: 0.9 },
+  { type: 'kicker',   down: 664, side: 10.5, length: 7, width: 6, height: 2.1 },
+  { type: 'peak',     down: 848, side: 0,  length: 18, height: 0.6 },
   { type: 'jump',     down: 85,  side: 0,  length: 11, width: 12, height: 2 },
   { type: 'handrail', down: 232, side: 0,  length: 24, height: 0.8 },
   { type: 'jump',     down: 282, side: 2,  length: 13, width: 13, height: 2.6 },
@@ -243,21 +259,62 @@ const spotOn = (item, along, across) => ({
   z: item.z - item.cos * along + item.sin * across,
 });
 
-// Handrails, ledges and rails all ride the same way: a straight line between two ends.
-const RAILS = COURSE.filter((item) => item.type !== 'jump');
+const isJump = (item) => ['jump', 'kicker', 'tabletop', 'gap', 'rollers'].includes(item.type);
+
+// Some rails and boxes bend. Each point is [how far along, from 0 to 1, and how much higher
+// than a straight rail it is there, in metres].
+const BENDS = {
+  kink: [[0, 0], [0.35, 1], [0.65, -0.1], [1, 0.5]],
+  rainbow: Array.from({ length: 17 }, (_, i) => [i / 16, 1.5 * Math.sin(i / 16 * Math.PI)]),
+  peak: [[0, 0], [0.42, 1.3], [0.58, 1.3], [1, 0]],
+};
+const HALF_WIDTHS = { ledge: 0.4, box: 0.9, peak: 0.7, double: 0.3, log: 0.22 };
+
+// Rails and boxes all ride the same way: a line of straight pieces from one end to the other.
+const RAILS = COURSE.filter((item) => !isJump(item));
 for (const rail of RAILS) {
   const end = spotOn(rail, rail.length, 0);
-  rail.startY = baseHeight(rail.x, rail.z) + rail.height;
-  rail.slope = (baseHeight(end.x, end.z) + rail.height - rail.startY) / rail.length;
-  rail.halfWidth = rail.type === 'ledge' ? 0.4 : 0.1;
+  const startY = baseHeight(rail.x, rail.z) + rail.height;
+  const slope = (baseHeight(end.x, end.z) + rail.height - startY) / rail.length;
+  const points = (BENDS[rail.type] || [[0, 0], [1, 0]]).map(([t, extra]) => ({
+    along: t * rail.length, y: startY + slope * t * rail.length + extra,
+  }));
+  rail.pieces = points.slice(1).map((to, i) => {
+    const from = points[i];
+    return { from: from.along, to: to.along, y: from.y, slope: (to.y - from.y) / (to.along - from.along) };
+  });
+  rail.halfWidth = HALF_WIDTHS[rail.type] || 0.1;
 }
-const railTop = (rail, along) => rail.startY + rail.slope * along;
+const pieceAt = (rail, along) => rail.pieces.find((piece) => along <= piece.to) || rail.pieces[rail.pieces.length - 1];
+const railSlope = (rail, along) => pieceAt(rail, along).slope;
+const railTop = (rail, along) => {
+  const piece = pieceAt(rail, along);
+  return piece.y + piece.slope * (along - piece.from);
+};
 
 // Every jump is a snow ramp, and every rail has a little ramp leading onto it.
-const LEAD_IN = 6;
-const RAMPS = COURSE.map((item) => item.type === 'jump'
-  ? { ...item, taper: 2.6 }
-  : { ...item, ...spotOn(item, -LEAD_IN, 0), type: 'lead-in', length: LEAD_IN, width: 4, taper: 1 });
+// A gap also has a hill to land on, a little way past the jump.
+const LEAD_IN = 6, GAP = 9;
+const RAMPS = COURSE.flatMap((item) => {
+  if (!isJump(item)) {
+    return [{ ...item, ...spotOn(item, -LEAD_IN, 0), type: 'lead-in', length: LEAD_IN, width: 4, taper: 1 }];
+  }
+  const ramp = { ...item, taper: item.width > 10 ? 2.6 : 1.5 };
+  if (item.type !== 'gap') return [ramp];
+  const far = spotOn(item, item.length + GAP, 0);
+  return [ramp, { ...ramp, ...far, type: 'landing', length: 22, height: item.height * 0.75 }];
+});
+
+// The shape of each ramp from the side. t goes from 0 at the start to 1 at the end, and the
+// answer goes from 0 (the ground) to 1 (full height).
+const TABLE_LIP = 0.27;  // where a tabletop's jump ends and its flat top starts
+const RAMP_CURVES = {
+  'lead-in': (t) => t,
+  tabletop: (t) => t < TABLE_LIP ? (t / TABLE_LIP) ** 2 : 0.82 * (1 - smooth(0.62, 1, t)),
+  landing: (t) => smooth(0, 0.25, t) * (1 - smooth(0.3, 1, t)),
+  rollers: (t) => 0.5 - 0.5 * Math.cos(t * Math.PI * 6),
+};
+const jumpCurve = (t) => t * t;
 
 // How much a ramp adds on top of the ground.
 function rampShape(ramp, along, across) {
@@ -265,8 +322,7 @@ function rampShape(ramp, along, across) {
   if (t < 0 || t > 1) return 0;
   const inside = Math.min(1, (ramp.width / 2 - Math.abs(across)) / ramp.taper);
   if (inside <= 0) return 0;
-  const curve = ramp.type === 'jump' ? t * t : t;  // jumps curve up, lead-ins are straight
-  return ramp.height * curve * inside;
+  return ramp.height * (RAMP_CURVES[ramp.type] || jumpCurve)(t) * inside;
 }
 
 // The height you actually ride on: the ground plus any ramp.
@@ -452,7 +508,7 @@ function moveRider(rider, keys, dt) {
 
   if (rider.mode !== 'rail') {
     catchRail(rider, beforeY, dt);
-    stayBesideRails(rider, beforeX, beforeZ);
+    stayBesideRails(rider, beforeX, beforeZ, dt);
   }
   // The run ends when you're on the snow past the line, so a last trick still counts.
   if (isFinished(rider) && rider.mode === 'snow') rider.finished = true;
@@ -539,7 +595,7 @@ function rideSnow(rider, keys, dt) {
     rider.y = ground;
     if (rider.jumpWait > 0) {
       // Hopping off a rail's little ramp is a normal hop, so you don't fly over the rail.
-      const onLeadIn = RAMPS.some((ramp) => ramp.type !== 'jump'
+      const onLeadIn = RAMPS.some((ramp) => ramp.type === 'lead-in'
         && rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z)) > 0);
       if (onLeadIn) rider.climb = Math.min(rider.climb, slopeAlong(rider.x, rider.z, rider.heading) * rider.speed);
       jump(rider, onLeadIn ? RAIL_HOP : POP);
@@ -846,7 +902,7 @@ function slideRail(rider, dt) {
   const across = ease(acrossOf(rail, rider.x, rider.z), -rider.grindEnd * noseSide, 14, dt);
   Object.assign(rider, spotOn(rail, along, across));
   rider.y = railTop(rail, along);
-  rider.climb = rail.slope * way * rider.speed;
+  rider.climb = railSlope(rail, along) * way * rider.speed;
 
   const leaving = along < 0 || along > rail.length;
   rider.slid += Math.abs(rider.speed) * dt;
@@ -867,10 +923,10 @@ function catchRail(rider, beforeY, dt) {
   for (const rail of RAILS) {
     const along = alongOf(rail, rider.x, rider.z);
     if (along < 0 || along > rail.length) continue;
-    if (Math.abs(acrossOf(rail, rider.x, rider.z)) > 1) continue;
+    if (Math.abs(acrossOf(rail, rider.x, rider.z)) > Math.max(1, rail.halfWidth + 0.4)) continue;
     const top = railTop(rail, along);
     const turned = Math.cos(rider.heading - rail.angle);
-    const goingDown = rider.climb <= rail.slope * turned * rider.speed;
+    const goingDown = rider.climb <= railSlope(rail, along) * turned * rider.speed;
     const landing = goingDown && beforeY >= top - 0.3 && rider.y <= top + 0.05;
     const rollingOn = !rider.hopped && along < 0.5 && Math.abs(rider.y - top) < 0.35 && rider.climb < 2;
     if (landing || rollingOn) {
@@ -889,7 +945,7 @@ function catchRail(rider, beforeY, dt) {
 }
 
 // Rails are solid, so you slide along beside one instead of going through it.
-function stayBesideRails(rider, beforeX, beforeZ) {
+function stayBesideRails(rider, beforeX, beforeZ, dt) {
   if (rider.mode === 'rail') return;
   for (const rail of RAILS) {
     const along = alongOf(rail, rider.x, rider.z);
@@ -897,7 +953,13 @@ function stayBesideRails(rider, beforeX, beforeZ) {
     if (rider.y > railTop(rail, along) - 0.3) continue;
     const gap = rail.halfWidth + 0.45;
     const across = acrossOf(rail, rider.x, rider.z), was = acrossOf(rail, beforeX, beforeZ);
-    if (Math.abs(across) < gap || across * was < 0) {
+    if (gap - Math.abs(across) > 0.6) {
+      // You hit the end of a wide box or fell on it, so slide off to the nearest side.
+      const cameFrom = alongOf(rail, beforeX, beforeZ);
+      const hitEnd = cameFrom < 0 || cameFrom > rail.length;
+      Object.assign(rider, spotOn(rail, hitEnd ? cameFrom : along, across + (across < 0 ? -8 : 8) * dt));
+      rider.y = Math.max(rider.y, groundHeight(rider.x, rider.z));
+    } else if (Math.abs(across) < gap || across * was < 0) {
       Object.assign(rider, spotOn(rail, along, was < 0 ? -gap : gap));
     }
   }
@@ -1116,11 +1178,12 @@ const lampPower = { value: 0 };  // how bright the pools of light on the snow ar
 // and rail so you can always see what's coming.
 const LAMPS = [];
 for (let z = 60, i = 0; z > -COURSE_LENGTH - 250; z -= 13, i++) LAMPS.push({ z, offset: i % 2 ? 20.6 : -20.6 });
-const FLOODLIGHTS = COURSE.flatMap((item) => {
+const FLOODLIGHTS = [...COURSE].sort((a, b) => a.down - b.down).flatMap((item) => {
   const { z } = spotOn(item, item.length / 2, 0);
   return item.side > 3 ? [{ z, offset: 20.9 }] : item.side < -3 ? [{ z, offset: -20.9 }]
     : [{ z, offset: -20.9 }, { z, offset: 20.9 }];
-});
+}).filter((light, i, all) =>  // one is enough where things are side by side
+  !all.slice(0, i).some((other) => other.offset === light.offset && Math.abs(other.z - light.z) < 9));
 
 // How much lamp light lands on a spot on the snow, from 0 to about 1.
 function lampLightAt(x, z) {
@@ -1136,7 +1199,7 @@ function lampLightAt(x, z) {
   }
   for (const item of COURSE) {
     const spot = spotOn(item, item.length * 0.4, 0);
-    pool(spot.x, spot.z, item.type === 'jump' ? 15 : 12, 0.5);
+    pool(spot.x, spot.z, isJump(item) ? 15 : 12, 0.5);
   }
   pool(streetX(-COURSE_LENGTH), -COURSE_LENGTH, 18, 0.6);
   return Math.min(1.1, light);
@@ -1408,8 +1471,13 @@ function addCourse(THREE, scene) {
     new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const lipPaint = solid('#c4472f'), steel = solid('#59616c', 0.35, 0.3), red = solid('#b23a55', 0.35, 0.25);
   const concrete = solid('#8d8f92', 0.9), stairs = solid('#a3a5a8', 0.9);
+  const blue = solid('#2f6fb0', 0.35, 0.25), yellow = solid('#dfa22f', 0.35, 0.25);
+  const teal = solid('#23808a', 0.4), purple = solid('#6b55a6', 0.4), panel = solid('#39414d', 0.8);
+  const bark = solid('#6d4a30', 0.95), cutWood = solid('#c79a63', 0.9);
   // The floodlights make the course stand out at night.
-  for (const [material, strength] of [[snow, 0.3], [lipPaint, 0.8], [red, 0.6], [steel, 0.4], [concrete, 0.25], [stairs, 0.2]]) {
+  for (const [material, strength] of [
+    [blue, 0.6], [yellow, 0.6], [teal, 0.5], [purple, 0.6], [panel, 0.3], [bark, 0.4], [cutWood, 0.4],
+    [snow, 0.3], [lipPaint, 0.8], [red, 0.6], [steel, 0.4], [concrete, 0.25], [stairs, 0.2]]) {
     material.emissive.copy(material.color).multiply(new THREE.Color('#ffe0b8'));
     material.emissiveIntensity = 0;
     litAtNight.push({ material, strength });
@@ -1423,7 +1491,7 @@ function addCourse(THREE, scene) {
 
   for (const ramp of RAMPS) {
     // A grid over the ramp, with one last row dropping straight down at the lip.
-    const ACROSS = 24, ALONG = 16;
+    const ACROSS = 24, ALONG = Math.max(16, Math.ceil(ramp.length / 0.7));
     const spots = [], triangles = [];
     for (let row = 0; row <= ALONG + 1; row++) {
       const along = Math.min(1, row / ALONG) * ramp.length;
@@ -1445,49 +1513,71 @@ function addCourse(THREE, scene) {
     shape.computeVertexNormals();
     add(shape, snow);
 
-    if (ramp.type === 'jump') {
-      // A bright stripe along the lip, so you can see where to take off.
-      const { x, z } = spotOn(ramp, ramp.length, 0);
-      const stripe = add(new THREE.CapsuleGeometry(0.13, ramp.width - ramp.taper * 2, 6, 12), lipPaint);
+    // A bright stripe along each lip or bump, so you can see where to take off.
+    const lips = { jump: [1], kicker: [1], gap: [1], tabletop: [TABLE_LIP], rollers: [1 / 6, 1 / 2, 5 / 6] };
+    for (const lip of lips[ramp.type] || []) {
+      const { x, z } = spotOn(ramp, ramp.length * lip, 0);
+      const stripe = add(new THREE.CapsuleGeometry(0.13, ramp.width - ramp.taper * 2, 6, 12), { kicker: yellow, rollers: blue }[ramp.type] || lipPaint);
       stripe.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(ramp.cos, 0, ramp.sin));
       stripe.position.set(x, baseHeight(x, z) + ramp.height, z);
     }
   }
 
   for (const rail of RAILS) {
-    const long = rail.length * Math.hypot(1, rail.slope);
-    const forward = new THREE.Vector3(rail.sin, rail.slope, -rail.cos).normalize();
-    const right = new THREE.Vector3(rail.cos, 0, rail.sin);
-    const up = new THREE.Vector3().crossVectors(right, forward);
-    const tilt = new THREE.Matrix4().makeBasis(right, up, forward.clone().negate());
-    // Puts a mesh part of the way along the rail, some distance below the top.
-    const put = (mesh, along, below, tilted) => {
-      const { x, z } = spotOn(rail, along, 0);
+    // Puts a mesh on the rail, some distance below the top. Give it a tilt to slope with it.
+    const put = (mesh, along, below, tilt, across = 0) => {
+      const { x, z } = spotOn(rail, along, across);
       mesh.position.set(x, railTop(rail, along) - below, z);
-      if (tilted) mesh.quaternion.setFromRotationMatrix(tilt);
+      if (tilt) mesh.quaternion.setFromRotationMatrix(tilt);
       else mesh.rotation.y = -rail.angle;
     };
 
-    if (rail.type === 'ledge') {
-      put(add(new THREE.BoxGeometry(0.8, 1.4, long), concrete), rail.length / 2, 0.72, true);
-      put(add(new THREE.BoxGeometry(0.86, 0.1, long + 0.04), steel), rail.length / 2, 0.05, true);
-      continue;
-    }
+    const isBox = ['ledge', 'box', 'peak'].includes(rail.type);
+    const metal = { rail: red, double: red, kink: blue, rainbow: yellow }[rail.type] || steel;
+    for (const { from, to, slope } of rail.pieces) {
+      const long = (to - from) * Math.hypot(1, slope), middle = (from + to) / 2;
+      const forward = new THREE.Vector3(rail.sin, slope, -rail.cos).normalize();
+      const right = new THREE.Vector3(rail.cos, 0, rail.sin);
+      const up = new THREE.Vector3().crossVectors(right, forward);
+      const tilt = new THREE.Matrix4().makeBasis(right, up, forward.clone().negate());
 
-    const metal = rail.type === 'handrail' ? steel : red;
-    put(add(new THREE.CapsuleGeometry(0.1, long, 6, 14).rotateX(Math.PI / 2), metal), rail.length / 2, 0.1, true);
+      if (rail.type === 'ledge') {
+        put(add(new THREE.BoxGeometry(0.8, 1.4, long), concrete), middle, 0.72, tilt);
+        put(add(new THREE.BoxGeometry(0.86, 0.1, long + 0.04), steel), middle, 0.05, tilt);
+      } else if (isBox) {
+        // A smooth coloured top with a metal edge down each side.
+        const wide = rail.halfWidth * 2, deep = rail.type === 'peak' ? 2.4 : 1.2;
+        put(add(new THREE.BoxGeometry(wide - 0.06, deep, long), panel), middle, deep / 2 + 0.03, tilt);
+        put(add(new THREE.BoxGeometry(wide - 0.1, 0.08, long), rail.type === 'peak' ? purple : teal), middle, 0.04, tilt);
+        for (const side of [-1, 1]) {
+          put(add(new THREE.BoxGeometry(0.09, 0.13, long + 0.03), steel), middle, 0.06, tilt, side * (wide / 2 - 0.03));
+        }
+      } else if (rail.type === 'log') {
+        put(add(new THREE.CylinderGeometry(0.27, 0.3, long, 12).rotateX(Math.PI / 2), bark), middle, 0.27, tilt);
+        put(add(new THREE.CylinderGeometry(0.24, 0.24, long + 0.04, 12).rotateX(Math.PI / 2), cutWood), middle, 0.27, tilt);
+      } else {
+        for (const across of rail.type === 'double' ? [-0.2, 0.2] : [0]) {
+          put(add(new THREE.CapsuleGeometry(0.1, long, 6, 14).rotateX(Math.PI / 2), metal), middle, 0.1, tilt, across);
+        }
+      }
+    }
+    if (isBox || rail.type === 'log') continue;
+
     const posts = Math.round(rail.length / (rail.type === 'handrail' ? 3 : 6));
     for (let i = 0; i <= posts; i++) {
       const along = 0.6 + (i / posts) * (rail.length - 1.2);
-      const tall = rail.height + 0.3;
-      put(add(new THREE.CylinderGeometry(0.06, 0.06, tall, 10), metal), along, 0.15 + tall / 2, false);
+      const { x, z } = spotOn(rail, along, 0);
+      const tall = railTop(rail, along) - baseHeight(x, z) + 0.3;  // reaches the snow
+      for (const across of rail.type === 'double' ? [-0.2, 0.2] : [0]) {
+        put(add(new THREE.CylinderGeometry(0.06, 0.06, tall, 10), metal), along, 0.15 + tall / 2, null, across);
+      }
     }
     if (rail.type === 'handrail') {
       // Stairs under the handrail. Each step is flat, so they stick out of the slope.
       const STEP_LENGTH = 0.8;
       for (let along = 0; along < rail.length - 0.1; along += STEP_LENGTH) {
         const step = add(new THREE.BoxGeometry(3, 0.5, STEP_LENGTH), stairs);
-        put(step, along + STEP_LENGTH / 2, rail.height + 0.25 - 0.06, false);
+        put(step, along + STEP_LENGTH / 2, rail.height + 0.25 - 0.06, null);
       }
     }
   }
