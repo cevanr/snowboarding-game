@@ -427,6 +427,7 @@ function makeRider() {
     results: [],             // finished tricks waiting to be shown on the screen
     crashTime: 0,            // time left before you get back up
     fallen: 0, skid: 0, tuck: 0, squash: 0, pitch: -SLOPE, tilt: 0,  // only for looks
+    twist: 0, twistRate: 0,  // how far the shoulders turn ahead of the board in a spin
   };
 }
 
@@ -907,6 +908,10 @@ function updateLooks(rider, keys, dt) {
   const onSnow = rider.mode === 'snow', onRail = rider.mode === 'rail';
   const braking = onSnow && isBraking(rider, keys);
   rider.skid = ease(rider.skid, braking ? 1 : 0, onRail ? 14 : 8, dt);
+  // In a spin the shoulders go first and the board follows. They line up again as it slows.
+  const ahead = rider.mode === 'air' ? rider.spinPush / SPIN_SPEED : 0;
+  rider.twistRate = settle(rider.twist, rider.twistRate, ahead, 11, dt);
+  rider.twist += rider.twistRate * dt;
   rider.tuck = ease(rider.tuck, onSnow && keys.KeyW && !braking ? 1 : 0, 6, dt);
   rider.squash = ease(rider.squash, 0, 5, dt);
 
@@ -982,20 +987,31 @@ function addRider(THREE, scene) {
     limb(lean, pants, 0.125, [-0.02, 0.4, z], [0.14, 0.7, z * 0.85]);
     limb(upper, pants, 0.145, [0.14, 0.7, z * 0.85], [-0.08, 1.02, z * 0.35]);
   }
-  limb(upper, jacket, 0.21, [-0.08, 1.06, 0], [-0.04, 1.2, 0]);
-  limb(upper, jacket, 0.235, [-0.04, 1.2, 0], [0.03, 1.5, -0.03]);
+  // The top half turns at the hips, and each arm turns at its shoulder.
+  const joint = (parent, x, y, z) => {
+    const turning = new THREE.Group(), parts = new THREE.Group();
+    turning.position.set(x, y, z);
+    parts.position.set(-x, -y, -z);
+    parent.add(turning);
+    turning.add(parts);
+    return { turning, parts };
+  };
+  const torso = joint(upper, -0.06, 1.04, 0);
+  const frontArm = joint(torso.parts, 0.03, 1.58, -0.22), backArm = joint(torso.parts, 0.03, 1.58, 0.18);
+  limb(torso.parts, jacket, 0.21, [-0.08, 1.06, 0], [-0.04, 1.2, 0]);
+  limb(torso.parts, jacket, 0.235, [-0.04, 1.2, 0], [0.03, 1.5, -0.03]);
   // Each arm bends at the elbow.
-  limb(upper, jacket, 0.09, [0.03, 1.58, -0.22], [0.04, 1.38, -0.5]);
-  limb(upper, jacket, 0.08, [0.04, 1.38, -0.5], [0.18, 1.3, -0.76]);
-  limb(upper, jacket, 0.09, [0.03, 1.58, 0.18], [0.0, 1.38, 0.46]);
-  limb(upper, jacket, 0.08, [0.0, 1.38, 0.46], [0.15, 1.32, 0.7]);
-  ball(upper, glove, 0.105, 0.22, 1.28, -0.84);
-  ball(upper, glove, 0.105, 0.19, 1.3, 0.78);
+  limb(frontArm.parts, jacket, 0.09, [0.03, 1.58, -0.22], [0.04, 1.38, -0.5]);
+  limb(frontArm.parts, jacket, 0.08, [0.04, 1.38, -0.5], [0.18, 1.3, -0.76]);
+  limb(backArm.parts, jacket, 0.09, [0.03, 1.58, 0.18], [0.0, 1.38, 0.46]);
+  limb(backArm.parts, jacket, 0.08, [0.0, 1.38, 0.46], [0.15, 1.32, 0.7]);
+  ball(frontArm.parts, glove, 0.105, 0.22, 1.28, -0.84);
+  ball(backArm.parts, glove, 0.105, 0.19, 1.3, 0.78);
 
-  limb(upper, jacket, 0.11, [0.03, 1.65, -0.03], [0.04, 1.74, -0.04]);
+  limb(torso.parts, jacket, 0.11, [0.03, 1.65, -0.03], [0.04, 1.74, -0.04]);
   const head = new THREE.Group();
   head.position.set(0.05, 0, -0.05);
-  upper.add(head);
+  torso.parts.add(head);
   ball(head, skin, 0.185, 0.02, 1.92, -0.03);
   ball(head, helmet, 0.225, -0.01, 1.97, 0);
   const goggles = ball(head, lens, 0.15, 0.08, 1.94, -0.13);
@@ -1032,12 +1048,18 @@ function addRider(THREE, scene) {
     if (rider.mode === 'snow') shadow.quaternion.copy(root.quaternion);
     shadow.scale.setScalar(1 / (1 + Math.max(0, y - ground) * 0.12));
 
-    head.rotation.y = -rider.look * 2;
+    // Spinning: look and turn the shoulders ahead, pull the arms and knees in, and bank over.
+    const tight = Math.min(1, Math.abs(rider.twist));
+    torso.turning.rotation.y = -rider.twist * 0.55;
+    frontArm.turning.rotation.y = -tight * 0.75;
+    backArm.turning.rotation.y = tight * 0.75;
+    flipper.rotation.z = -rider.twist * 0.2;
+    head.rotation.y = -rider.look * 2 - rider.twist * 0.45;
     flipper.rotation.x = rider.backwards ? rider.flip : -rider.flip;  // front flips go the way you're moving
     flipper.position.y = 1 - rider.fallen * 0.72;
     lean.rotation.z = -rider.turn * 0.45 * Math.max(-1, Math.min(1, rider.speed / 12));
     lean.rotation.y = -rider.skid * 1.2 - rider.spin;
-    upper.position.y = -Math.max(rider.tuck * 0.22, rider.squash * 0.35);
+    upper.position.y = -Math.max(rider.tuck * 0.22, rider.squash * 0.35, tight * 0.2);
     upper.rotation.x = -rider.tuck * 0.25;
   };
 }
