@@ -1112,9 +1112,13 @@ function updateLooks(rider, keys, dt) {
 // ---------- The snowboarder ----------
 function addRider(THREE, scene) {
   const paint = (color, roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness });
-  const jacket = paint('#c4472f'), pants = paint('#2c3550'), boots = paint('#1d2029');
-  const glove = paint('#25272e'), skin = paint('#d39b76'), helmet = paint('#3d3566', 0.35);
-  const lens = paint('#e39a3b', 0.15), deck = paint('#d9a935', 0.4);
+  // His outfit. Change these colours to give him different clothes.
+  const jacket = paint('#1c8585'), panel = paint('#f0e6d2'), trim = paint('#10494d');
+  const pants = paint('#b3966a'), boots = paint('#3a2a22');
+  const beanie = paint('#d95f2a', 0.95), glove = paint('#22242b'), scarf = paint('#22242b');
+  const frame = paint('#17181d', 0.4), strap = paint('#f0e6d2'), lens = paint('#6b4fd0', 0.1);
+  const skin = paint('#d39b76'), deck = paint('#d9a935', 0.4);
+  beanie.side = lens.side = THREE.DoubleSide;
 
   const root = new THREE.Group();   // sits on the snow and points where you're going
   const lean = new THREE.Group();   // tips into turns and swings sideways to brake
@@ -1132,30 +1136,48 @@ function addRider(THREE, scene) {
     parent.add(mesh);
     return mesh;
   };
-  const limb = (parent, material, radius, from, to) => {
+  // A smooth, rounded limb that can be thicker at one end than the other.
+  const limb = (parent, material, radius, from, to, endRadius = radius) => {
     const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
-    const direction = b.clone().sub(a);
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, direction.length(), 6, 14), material);
+    const direction = b.clone().sub(a), long = direction.length(), outline = [];
+    for (let i = 0; i <= 8; i++) {
+      const turn = i / 8 * Math.PI / 2;
+      outline.push(new THREE.Vector2(Math.sin(turn) * radius, -long / 2 - Math.cos(turn) * radius));
+    }
+    for (let i = 0; i <= 8; i++) {
+      const turn = i / 8 * Math.PI / 2;
+      outline.push(new THREE.Vector2(Math.cos(turn) * endRadius, long / 2 + Math.sin(turn) * endRadius));
+    }
+    const mesh = new THREE.Mesh(new THREE.LatheGeometry(outline, 22), material);
     mesh.position.copy(a).add(b).multiplyScalar(0.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
     parent.add(mesh);
     return mesh;
   };
-
+  // A round shape made from a side outline: [how wide, how high] from bottom to top.
+  const rounded = (parent, material, outline, deep) => {
+    const curve = new THREE.SplineCurve(outline.map(([wide, high]) => new THREE.Vector2(wide, high)));
+    const points = curve.getPoints(30).map((point) => new THREE.Vector2(Math.max(0, point.x), point.y));
+    const mesh = new THREE.Mesh(new THREE.LatheGeometry(points, 32), material);
+    mesh.scale.x = deep;
+    parent.add(mesh);
+    return mesh;
+  };
   // The board points forward (negative z). The body faces sideways, like a real rider.
   const legs = [];
   const board = limb(lean, deck, 0.2, [0, 0, 0.82], [0, 0, -0.82]);
   board.scale.z = 0.14;
   board.position.y = 0.06;
   for (const z of [-0.36, 0.36]) {
-    limb(lean, boots, 0.11, [-0.07, 0.19, z], [0.12, 0.17, z]);
-    limb(lean, boots, 0.115, [-0.04, 0.2, z], [-0.02, 0.38, z]);
+    limb(lean, boots, 0.105, [-0.08, 0.17, z], [0.12, 0.165, z], 0.095);
+    limb(lean, boots, 0.11, [-0.04, 0.2, z], [-0.02, 0.36, z]);
     legs.push({
       z,
-      shin: limb(lean, pants, 0.125, [-0.02, 0.4, z], [0.14, 0.7, z * 0.85]),
-      thigh: limb(upper, pants, 0.145, [0.14, 0.7, z * 0.85], [-0.08, 1.02, z * 0.35]),
+      shin: limb(lean, pants, 0.158, [-0.02, 0.4, z], [0.14, 0.7, z * 0.85], 0.145),  // baggy at the bottom
+      thigh: limb(upper, pants, 0.145, [0.14, 0.7, z * 0.85], [-0.08, 1.02, z * 0.35], 0.165),
     });
   }
+  ball(upper, pants, 0.2, -0.08, 1.03, 0).scale.set(0.98, 0.85, 1.15);  // hips
   // The top half turns at the hips, and each arm turns at its shoulder.
   const joint = (parent, x, y, z) => {
     const turning = new THREE.Group(), parts = new THREE.Group();
@@ -1167,24 +1189,53 @@ function addRider(THREE, scene) {
   };
   const torso = joint(upper, -0.06, 1.04, 0);
   const frontArm = joint(torso.parts, 0.03, 1.58, -0.22), backArm = joint(torso.parts, 0.03, 1.58, 0.18);
-  limb(torso.parts, jacket, 0.21, [-0.08, 1.06, 0], [-0.04, 1.2, 0]);
-  limb(torso.parts, jacket, 0.235, [-0.04, 1.2, 0], [0.03, 1.5, -0.03]);
+  // A loose jacket: one smooth shape, with a band at the bottom, a stripe and a hood.
+  const coat = new THREE.Group();
+  coat.position.set(-0.055, 0, 0);
+  coat.rotation.z = -0.05;
+  torso.parts.add(coat);
+  rounded(coat, jacket, [[0.22, 0.9], [0.272, 0.94], [0.278, 1.06], [0.268, 1.22], [0.272, 1.38], [0.26, 1.5], [0.2, 1.6], [0.11, 1.67], [0, 1.69]], 0.84);
+  rounded(coat, trim, [[0.22, 0.885], [0.277, 0.9], [0.281, 0.94], [0.28, 0.975], [0.24, 0.985]], 0.84);
+  rounded(coat, panel, [[0.24, 1.27], [0.2735, 1.275], [0.2755, 1.335], [0.2775, 1.395], [0.24, 1.4]], 0.845);
+  const hood = ball(coat, jacket, 0.165, -0.15, 1.6, 0);
+  hood.scale.set(0.72, 0.8, 1.15);
+  ball(coat, trim, 0.125, -0.105, 1.66, 0).scale.set(0.8, 0.6, 1.15);
   // Each arm bends at the elbow.
-  limb(frontArm.parts, jacket, 0.09, [0.03, 1.58, -0.22], [0.04, 1.38, -0.5]);
-  limb(frontArm.parts, jacket, 0.08, [0.04, 1.38, -0.5], [0.18, 1.3, -0.76]);
-  limb(backArm.parts, jacket, 0.09, [0.03, 1.58, 0.18], [0.0, 1.38, 0.46]);
-  limb(backArm.parts, jacket, 0.08, [0.0, 1.38, 0.46], [0.15, 1.32, 0.7]);
-  ball(frontArm.parts, glove, 0.105, 0.22, 1.28, -0.84);
-  ball(backArm.parts, glove, 0.105, 0.19, 1.3, 0.78);
+  for (const [arm, shoulder, elbow, wrist, palm] of [
+    [frontArm, [0.0, 1.52, -0.18], [0.04, 1.38, -0.5], [0.18, 1.3, -0.74], [0.22, 1.28, -0.84]],
+    [backArm, [0.0, 1.52, 0.16], [0.0, 1.38, 0.46], [0.15, 1.32, 0.69], [0.19, 1.3, 0.78]],
+  ]) {
+    limb(arm.parts, jacket, 0.122, shoulder, elbow, 0.104);
+    limb(arm.parts, jacket, 0.104, elbow, wrist, 0.092);
+    const mix = (t) => wrist.map((value, i) => value + (palm[i] - value) * t);
+    limb(arm.parts, trim, 0.096, mix(-0.2), mix(0.1));  // cuff
+    limb(arm.parts, glove, 0.078, mix(0.45), mix(1.1), 0.086);
+  }
 
-  limb(torso.parts, jacket, 0.11, [0.03, 1.65, -0.03], [0.04, 1.74, -0.04]);
+  limb(torso.parts, scarf, 0.105, [-0.02, 1.64, -0.01], [0.02, 1.76, -0.03], 0.1);  // neck warmer
   const head = new THREE.Group();
   head.position.set(0.05, 0, -0.05);
   torso.parts.add(head);
-  ball(head, skin, 0.185, 0.02, 1.92, -0.03);
-  ball(head, helmet, 0.225, -0.01, 1.97, 0);
-  const goggles = ball(head, lens, 0.15, 0.08, 1.94, -0.13);
-  goggles.scale.set(1, 0.62, 1);
+  // Part of a ball around the head. The face looks this way, and turn and tall are angles.
+  const FACE = 4.15;
+  const around = (material, radius, turn, top, bottom) => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 20, FACE - turn / 2, turn, top, bottom - top), material);
+    mesh.position.set(-0.02, 1.93, 0.01);
+    head.add(mesh);
+    return mesh;
+  };
+  ball(head, skin, 0.182, -0.02, 1.925, 0.01);
+  around(scarf, 0.187, Math.PI * 2, 1.98, Math.PI);      // neck warmer pulled up over the chin
+  around(beanie, 0.205, Math.PI * 2, 0, 1.2).scale.y = 1.16;                 // a beanie, pulled down at the back
+  around(beanie, 0.205, Math.PI * 2 - 2.5, 1.1, 1.85).rotation.y = Math.PI;
+  const fold = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.026, 10, 40), beanie);
+  fold.position.set(-0.02, 2.015, 0.01);
+  fold.rotation.x = Math.PI / 2;
+  fold.scale.z = 1.7;
+  head.add(fold);
+  around(strap, 0.2125, Math.PI * 2 - 2.0, 1.42, 1.6).rotation.y = Math.PI;  // goggle strap
+  around(frame, 0.214, 2.3, 1.24, 1.84);
+  around(lens, 0.221, 2.06, 1.3, 1.77);
   root.traverse((part) => { part.castShadow = part.receiveShadow = true; });
 
   const shadow = new THREE.Mesh(
