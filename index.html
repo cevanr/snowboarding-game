@@ -12,10 +12,24 @@
     padding: 24px; text-align: center; color: #17405f;
     font: 600 20px/1.5 system-ui, sans-serif;
   }
+  #tricks {
+    position: fixed; left: 24px; bottom: 24px; pointer-events: none;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+    font: 700 22px/1.2 system-ui, sans-serif;
+  }
+  #tricks div {
+    padding: 8px 14px; border-radius: 8px; color: #fff;
+    background: rgba(20, 30, 45, 0.78); transition: opacity 0.5s;
+  }
+  #tricks .doing { background: rgba(20, 30, 45, 0.5); }
+  #tricks .doing:empty { display: none; }
+  #tricks .crashed { background: rgba(165, 45, 40, 0.88); }
+  #tricks .fading { opacity: 0; }
 </style>
 </head>
 <body>
 <div id="message"></div>
+<div id="tricks"><div class="doing"></div></div>
 
 <script type="module">
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
@@ -225,6 +239,7 @@ function makeRider() {
     spin: 0,                 // how far you've spun in the air: + is right, - is left
     spinRate: 0,
     ready: {},               // which of WASD have been let go since take-off
+    results: [],             // finished tricks waiting to be shown on the screen
     crashTime: 0,            // time left before you get back up
     fallen: 0, skid: 0, tuck: 0, squash: 0, pitch: -SLOPE, tilt: 0,  // only for looks
   };
@@ -397,9 +412,30 @@ function turnFlip(rider, keys, dt) {
   }
 }
 
+// ---------- Trick names ----------
+const RAIL_TRICKS = { handrail: 'Handrail Boardslide', ledge: 'Ledge Boardslide', rail: 'Rail Boardslide' };
+
+// Names the trick from how far you've turned, such as "Double Backflip 360".
+// It's empty until you've done at least half a spin or one full flip.
+function trickName(rider) {
+  if (rider.mode === 'rail') return RAIL_TRICKS[rider.rail.type];
+  const flips = Math.floor((Math.abs(rider.flip) + SAFE_TILT) / FULL_TURN);
+  const halfSpins = Math.floor((Math.abs(rider.spin) + SAFE_TILT) / Math.PI);
+  const words = [];
+  if (flips > 0) {
+    if (flips > 1) words.push(['Double', 'Triple', 'Quad'][flips - 2] || `${flips}x`);
+    words.push(rider.flip > 0 ? 'Front Flip' : 'Backflip');
+  }
+  if (halfSpins > 0) words.push(halfSpins * 180);
+  if (words.length && rider.backwards) words.unshift('Switch');  // took off riding backwards
+  return words.join(' ');
+}
+
 // Checks a landing. Too far from upright, or too sideways on snow, means a crash.
 // A rail is fine sideways, because that's a boardslide.
 function landedUpright(rider, onRail = false) {
+  const name = trickName(rider);  // before the spin and flip are reset
+
   // Turn the spin into a new direction. An odd number of half turns lands you backwards.
   const halfTurns = Math.round(rider.spin / Math.PI);
   rider.heading += halfTurns * Math.PI;
@@ -415,7 +451,11 @@ function landedUpright(rider, onRail = false) {
 
   rider.flip = tiltFromUpright(rider);
   rider.flipWay = 0;
-  if (Math.abs(rider.flip) <= SAFE_TILT && !sideways) return true;
+  if (Math.abs(rider.flip) <= SAFE_TILT && !sideways) {
+    if (name) rider.results.push({ name, crashed: false });
+    return true;
+  }
+  rider.results.push({ name: name ? `${name} - Crash!` : 'Crash!', crashed: true });
   rider.mode = 'crash';
   rider.crashTime = CRASH_TIME;
   rider.jumpWait = 0;
@@ -476,9 +516,11 @@ function slideRail(rider, dt) {
   rider.y = railTop(rail, along);
   rider.climb = rail.slope * way * rider.speed;
 
+  const leaving = along < 0 || along > rail.length;
+  if (rider.jumpWait > 0 || leaving) rider.results.push({ name: trickName(rider), crashed: false });
   if (rider.jumpWait > 0) {
     jump(rider);
-  } else if (along < 0 || along > rail.length) {
+  } else if (leaving) {
     rider.mode = 'air';
     rider.rail = null;
   }
@@ -1221,6 +1263,25 @@ function addTrees(THREE, scene, townSpots) {
   }
 }
 
+// ---------- Trick labels in the bottom left corner ----------
+function makeTrickLabels() {
+  const box = document.getElementById('tricks');
+  const doing = box.querySelector('.doing');  // the trick happening right now
+  return function showTricks(rider) {
+    for (const { name, crashed } of rider.results.splice(0)) {
+      const label = document.createElement('div');
+      label.textContent = name;
+      if (crashed) label.className = 'crashed';
+      box.insertBefore(label, doing);
+      setTimeout(() => label.classList.add('fading'), 2500);
+      setTimeout(() => label.remove(), 3000);
+      if (box.children.length > 5) box.firstElementChild.remove();
+    }
+    const name = rider.mode === 'air' || rider.mode === 'rail' ? trickName(rider) : '';
+    if (doing.textContent !== name) doing.textContent = name;
+  };
+}
+
 // ---------- Start ----------
 function start(THREE) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -1263,6 +1324,7 @@ function start(THREE) {
 
   const rider = makeRider();
   const showRider = addRider(THREE, scene);
+  const showTricks = makeTrickLabels();
 
   // The camera floats behind the rider and catches up smoothly.
   const cameraSpot = new THREE.Vector3();
@@ -1322,6 +1384,7 @@ function start(THREE) {
     showRider(view);
     followRider(view, dt);
     moveSunlight(view);
+    showTricks(rider);
 
     sky.position.copy(camera.position);  // the sky always stays far away
     renderer.render(scene, camera);
