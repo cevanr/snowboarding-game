@@ -1042,15 +1042,134 @@ function addRider(THREE, scene) {
   };
 }
 
+// ---------- Weather ----------
+// The weather goes through this list in order, then starts again. It only changes how
+// things look, not how you ride. fog is how far away things start to fade and where they
+// vanish, in metres. snow is how much is falling (0 to 1), and wind blows it sideways.
+const WEATHER = [
+  { name: 'clear',    top: '#4a86bf', horizon: '#d9e6f0', fog: [70, 520], sun: 2.4, light: 1.9, clouds: 0.5,  snow: 0,    wind: 0,  glow: 0.55 },
+  { name: 'cloudy',   top: '#8796a6', horizon: '#ccd4dc', fog: [60, 420], sun: 0.8, light: 2.6, clouds: 0.8,  snow: 0,    wind: 1,  glow: 0.75 },
+  { name: 'snow',     top: '#95a2af', horizon: '#d0d8e0', fog: [35, 300], sun: 0.5, light: 2.75, clouds: 0.5,  snow: 0.4,  wind: 2,  glow: 0.9 },
+  { name: 'blizzard', top: '#a3adb8', horizon: '#c3ccd5', fog: [4, 135], sun: 0.2, light: 2.9, clouds: 0,    snow: 1,    wind: 13, glow: 1.15 },
+  { name: 'snow',     top: '#95a2af', horizon: '#d0d8e0', fog: [35, 300], sun: 0.6, light: 2.7, clouds: 0.5,  snow: 0.35, wind: 3,  glow: 0.9 },
+  { name: 'fog',      top: '#bcc6cf', horizon: '#d3dae0', fog: [8, 190],  sun: 0.5, light: 2.85, clouds: 0.1,  snow: 0,    wind: 0,  glow: 0.95 },
+];
+const WEATHER_STAYS = 14;    // seconds each kind of weather lasts
+const WEATHER_CHANGES = 8;   // seconds it takes to turn into the next one
+
+// Which weather it is, which is next, and how far along the change is (0 to 1).
+function weatherAt(time) {
+  const each = WEATHER_STAYS + WEATHER_CHANGES;
+  const i = Math.floor(time / each) % WEATHER.length;
+  return {
+    now: WEATHER[i],
+    next: WEATHER[(i + 1) % WEATHER.length],
+    change: smooth(WEATHER_STAYS, each, time % each),
+  };
+}
+
+// Snowflakes in a box that follows the camera. One that leaves on one side comes back on
+// the other, so a few thousand are enough for the whole mountain.
+function addSnowfall(THREE, scene) {
+  const COUNT = usingTouch() ? 2800 : 7000;
+  const random = makeRandom(314);
+  const spots = new Float32Array(COUNT * 3), sizes = new Float32Array(COUNT);
+  for (let i = 0; i < COUNT; i++) {
+    for (let j = 0; j < 3; j++) spots[i * 3 + j] = random();
+    sizes[i] = 0.6 + random() * 0.9;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(spots, 3));
+  geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+  const uniforms = {
+    drift: { value: new THREE.Vector3() },  // how far the snow has fallen and blown so far
+    pixels: { value: 1 },                   // the height of the screen
+    strength: { value: 0 },
+  };
+  const flakes = new THREE.Points(geometry, new THREE.ShaderMaterial({
+    uniforms, transparent: true, depthWrite: false,
+    vertexShader: `
+      attribute float size;
+      uniform vec3 drift;
+      uniform float pixels;
+      varying float vFade;
+      const vec3 BOX = vec3(36.0, 24.0, 36.0);
+      void main() {
+        vec3 wobble = vec3(sin(drift.y * 0.7 + position.x * 40.0), 0.0, cos(drift.y * 0.6 + position.z * 40.0)) * 0.35;
+        vec3 spot = mod(position * BOX + drift + wobble - cameraPosition, BOX) - BOX * 0.5;
+        vec4 seen = viewMatrix * vec4(spot + cameraPosition, 1.0);
+        gl_Position = projectionMatrix * seen;
+        float away = length(spot);
+        vFade = smoothstep(18.0, 12.0, away) * smoothstep(0.8, 2.5, away);
+        gl_PointSize = clamp(size * 0.1 * pixels / max(0.5, -seen.z), 1.5, 22.0);
+      }`,
+    fragmentShader: `
+      uniform float strength;
+      varying float vFade;
+      void main() {
+        float dot = smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5));
+        gl_FragColor = vec4(1.0, 1.0, 1.0, dot * vFade * strength);
+      }`,
+  }));
+  flakes.frustumCulled = false;
+  scene.add(flakes);
+
+  return function showSnowfall(amount, wind, dt, pixels) {
+    flakes.visible = amount > 0.01;
+    geometry.setDrawRange(0, Math.round(COUNT * amount));
+    uniforms.strength.value = Math.min(1, amount * 4) * 0.95;
+    uniforms.pixels.value = pixels;
+    const drift = uniforms.drift.value;
+    drift.x += wind * dt;
+    drift.y -= (2.2 + wind * 0.35) * dt;
+    drift.z += wind * 0.3 * dt;
+  };
+}
+
+// Blends the sky, fog, light and snowfall from one kind of weather to the next.
+function makeWeather(THREE, { scene, sky, sunlight, skylight }) {
+  const showSnowfall = addSnowfall(THREE, scene);
+  const { top, sun, clouds } = sky.userData;
+  const colors = new Map(WEATHER.map((kind) => [kind, {
+    top: new THREE.Color(kind.top), horizon: new THREE.Color(kind.horizon),
+  }]));
+  const cloudWhite = new THREE.Color('#ffffff'), cloudGrey = new THREE.Color('#b4bec8');
+  let time = 0;
+
+  return function showWeather(dt, pixels) {
+    time += dt;
+    const { now, next, change } = weatherAt(time);
+    const mix = (pick) => pick(now) + (pick(next) - pick(now)) * change;
+    top.lerpColors(colors.get(now).top, colors.get(next).top, change);
+    scene.fog.color.lerpColors(colors.get(now).horizon, colors.get(next).horizon, change);
+    scene.fog.near = mix((kind) => kind.fog[0]);
+    scene.fog.far = mix((kind) => kind.fog[1]);
+
+    const sunny = mix((kind) => kind.sun);
+    sunlight.intensity = sunny;
+    skylight.intensity = mix((kind) => kind.light);
+    sun.material.opacity = Math.max(0, Math.min(1, (sunny - 0.4) / 1.6));
+    for (const cloud of clouds) {
+      cloud.material.opacity = mix((kind) => kind.clouds);
+      cloud.material.color.lerpColors(cloudGrey, cloudWhite, Math.min(1, sunny / 2));
+    }
+    for (const wall of litWalls) wall.emissiveIntensity = mix((kind) => kind.glow);
+
+    const gust = 0.75 + 0.25 * Math.sin(time * 0.9) + 0.2 * Math.sin(time * 2.3);
+    showSnowfall(mix((kind) => kind.snow), mix((kind) => kind.wind) * gust, dt, pixels);
+  };
+}
+
 // ---------- Scenery ----------
 function addSky(THREE, scene) {
+  const top = new THREE.Color('#4a86bf'), clouds = [];
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(900, 32, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        top: { value: new THREE.Color('#4a86bf') },
+        top: { value: top },
         horizon: { value: scene.fog.color },
       },
       vertexShader: `
@@ -1112,9 +1231,11 @@ function addSky(THREE, scene) {
       const size = (50 + random() * 55) * (1.2 - Math.abs(along));
       cloud.scale.set(size * 1.7, size * 0.6, 1);
       sky.add(cloud);
+      clouds.push(cloud);
     }
   }
 
+  sky.userData = { top, sun, clouds };  // the weather changes these
   scene.add(sky);
   return sky;
 }
@@ -1365,6 +1486,8 @@ function addCopies(THREE, scene, parts, places, colors) {
   }
 }
 
+const litWalls = [];  // walls with glowing windows, which get brighter in bad weather
+
 // Paints a wall with windows. Returns the wall, plus a picture of only the glowing windows.
 function paintWall(THREE, random, { width, floors, style, color, shop }) {
   const METRE = 32, FLOOR = 3.2 * METRE;
@@ -1441,9 +1564,11 @@ function paintWall(THREE, random, { width, floors, style, color, shop }) {
     texture.anisotropy = 4;
     return texture;
   };
-  return new THREE.MeshLambertMaterial({
+  const material = new THREE.MeshLambertMaterial({
     map: toTexture(wall), emissiveMap: toTexture(glow), emissive: '#ffffff', emissiveIntensity: 0.55,
   });
+  litWalls.push(material);
+  return material;
 }
 
 function addTown(THREE, scene) {
@@ -1840,7 +1965,8 @@ function start(THREE) {
 
   const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 2000);
 
-  scene.add(new THREE.HemisphereLight('#d3e4f5', '#b4c4d8', 1.9));
+  const skylight = new THREE.HemisphereLight('#d3e4f5', '#b4c4d8', 1.9);
+  scene.add(skylight);
   const sunlight = new THREE.DirectionalLight('#ffedd0', 2.4);
   sunlight.position.set(-330, 420, -250);
   scene.add(sunlight, sunlight.target);
@@ -1868,6 +1994,8 @@ function start(THREE) {
   addTrees(THREE, scene, townTrees);
   addCourse(THREE, scene);
   addFinishLine(THREE, scene);
+
+  const showWeather = makeWeather(THREE, { scene, sky, sunlight, skylight });
 
   const rider = makeRider();
   const showRider = addRider(THREE, scene);
@@ -1943,6 +2071,7 @@ function start(THREE) {
     followRider(view, dt);
     moveSunlight(view);
     showTricks(rider);
+    showWeather(dt, renderer.domElement.height);
 
     sky.position.copy(camera.position);  // the sky always stays far away
     renderer.render(scene, camera);
