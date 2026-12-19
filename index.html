@@ -574,10 +574,12 @@ function rideSnow(rider, keys, dt) {
   rider.heading += rider.turn * TURN_SPEED * dt;
 
   // The hill pulls you down whichever way you face. Facing uphill you slow down,
-  // stop, and then slide backwards. W pushes the way you face, even uphill.
+  // stop, and then slide backwards. W pushes the way the camera looks, even uphill,
+  // so it speeds you up in switch too.
   const downhill = Math.max(-1.2, Math.min(1.2, -slopeAlong(rider.x, rider.z, rider.heading) / SLOPE));
   let push = braking ? 0 : PUSH * downhill;
-  if (keys.KeyW && !braking) push += 7.75 - 2.25 * downhill;
+  const way = rider.backwards ? -1 : 1;
+  if (keys.KeyW && !braking) push += way * (7.75 - 2.25 * downhill * way);
   changeSpeed(rider, push, braking ? BRAKE : FRICTION, dt);
 
   goForward(rider, dt);
