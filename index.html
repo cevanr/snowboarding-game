@@ -103,6 +103,53 @@
     .touch #tricks { left: 18px; bottom: calc(176px + env(safe-area-inset-bottom)); }  /* above the stick */
     .touch #finish { top: 20%; }
   }
+
+  /* The menu: on the right, or along the bottom of tall screens. */
+  #open-menu {
+    position: fixed; right: 18px; top: 16px; padding: 8px 16px; border-radius: 22px; cursor: pointer;
+    border: 3px solid rgba(255, 255, 255, 0.85); background: rgba(29, 63, 143, 0.55); color: #fff;
+    font: 18px 'Painted', 'Marker Felt', cursive;
+  }
+  .touch #open-menu {
+    width: 76px; height: 76px; padding: 0; border-radius: 50%; font-size: 17px; background: rgba(29, 63, 143, 0.38);
+    right: calc(102px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top));
+  }
+  #menu {
+    position: fixed; right: 0; top: 0; bottom: 0; width: min(420px, 56vw); box-sizing: border-box;
+    padding: 20px calc(22px + env(safe-area-inset-right)) 20px 22px;
+    display: none; flex-direction: column; gap: 10px; background: rgba(250, 252, 255, 0.94); color: #17305f;
+    font: 600 16px/1.3 system-ui, sans-serif; box-shadow: 0 0 30px rgba(20, 40, 80, 0.35);
+  }
+  .in-menu #menu { display: flex; }
+  .in-menu :is(#score, #tricks, #finish, #restart, #touch, #open-menu) { display: none; }
+  .in-menu canvas { cursor: grab; touch-action: none; }
+  #menu h1 { margin: 0; color: #d4262c; font: 40px/1 'Painted', 'Marker Felt', cursive; }
+  #menu p { margin: 0; }
+  #parts { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: 10px; padding: 4px; }
+  #parts .part { display: flex; align-items: center; gap: 8px; }
+  #parts .name { flex: 0 0 76px; }
+  #parts .colours { flex: 1; display: grid; grid-template-columns: repeat(8, minmax(0, 30px)); gap: 7px; }
+  #parts button {
+    width: 100%; aspect-ratio: 1; box-sizing: border-box; padding: 0; border-radius: 50%; cursor: pointer; background: var(--colour);
+    border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(23, 48, 95, 0.4);
+  }
+  #parts button[aria-pressed="true"] { box-shadow: 0 0 0 3px #17305f; }
+  #menu .row { display: flex; gap: 10px; }
+  #menu .row button {
+    flex: 1; padding: 9px 6px; border: 0; border-radius: 12px; cursor: pointer; background: #dbe5f4; color: #17305f;
+    font: 18px 'Painted', 'Marker Felt', cursive;
+  }
+  #menu .row .main { background: #1f55c4; color: #fff; }
+  #menu button:focus-visible { outline: 3px solid #d65a00; outline-offset: 2px; }
+  @media (max-height: 500px) {
+    #menu { padding-top: 10px; padding-bottom: 10px; gap: 6px; }
+    #menu h1 { font-size: 26px; }
+    #menu .row button { padding: 7px 4px; font-size: 16px; }
+  }
+  @media (orientation: portrait) {
+    #menu { top: auto; left: 0; width: auto; height: 56%; padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); }
+    #menu h1 { font-size: 30px; }
+  }
 </style>
 </head>
 <body>
@@ -119,6 +166,14 @@
   <div id="indy" class="round grab">Indy</div>
   <div id="melon" class="round grab">Melon</div>
   <div id="again" class="round">Restart</div>
+</div>
+<button id="open-menu">Menu (P)</button>
+<div id="menu" role="dialog" aria-labelledby="menu-title">
+  <h1 id="menu-title"></h1>
+  <p id="menu-score"></p>
+  <div id="parts"></div>
+  <div class="row"><button id="surprise">Surprise me</button><button id="original">Original look</button></div>
+  <div class="row"><button id="keep-riding" class="main">Keep riding</button><button id="start-again">Start again</button></div>
 </div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <filter id="rough" x="-10%" y="-30%" width="120%" height="190%">
@@ -352,7 +407,9 @@ function makeRandom(seed) {
 
 // ---------- Keyboard ----------
 const keys = {};
+let menuOpen = false;  // the riding keys do nothing while the menu is open
 window.addEventListener('keydown', (event) => {
+  if (menuOpen) return;
   if (event.code === 'Space') event.preventDefault();
   if (!event.metaKey && !event.ctrlKey && !event.altKey) keys[event.code] = true;
 });
@@ -371,6 +428,7 @@ function setUpTouch() {
   const turnOn = () => {
     document.body.classList.add('touch');
     find('restart').querySelector('span').textContent = 'Keep holding to restart';
+    find('open-menu').textContent = 'Menu';
   };
   if (window.matchMedia('(pointer: coarse)').matches) turnOn();
   window.addEventListener('touchstart', turnOn, { once: true, passive: true });
@@ -1155,15 +1213,55 @@ function updateLooks(rider, keys, dt) {
   rider.tilt = ease(rider.tilt, tilt, 12, dt);
 }
 
+// ---------- The outfit ----------
+// Everything you can change in the menu, and its colours. The first colour is the original.
+const OUTFIT = {
+  jacket:  { name: 'Jacket',  colours: { Teal: '#1c8585', Red: '#b8292f', Orange: '#d9702a', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8', Purple: '#6a3d96', Black: '#26282f' } },
+  stripe:  { name: 'Stripe',  colours: { Cream: '#f0e6d2', White: '#ffffff', Red: '#b8292f', Orange: '#d9702a', Yellow: '#e0b936', Green: '#3f7a45', Blue: '#2a55a8', Black: '#26282f' } },
+  pants:   { name: 'Pants',   colours: { Tan: '#b3966a', Brown: '#6b4a35', Grey: '#7d838c', Black: '#2b2d34', Navy: '#26365c', Green: '#59683f', Red: '#96292d', White: '#e4e7ea' } },
+  beanie:  { name: 'Beanie',  colours: { Orange: '#d95f2a', Red: '#b8292f', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8', Pink: '#d4608f', White: '#e9ebee', Black: '#26282f' } },
+  goggles: { name: 'Goggles', colours: { Purple: '#6b4fd0', Blue: '#2f7fd6', Green: '#2f9e62', Gold: '#d99a22', Red: '#c93a34', Pink: '#d6559c', Silver: '#aab4bf', Black: '#1b1d22' } },
+  gloves:  { name: 'Gloves & scarf', colours: { Black: '#22242b', Grey: '#7d838c', White: '#e4e7ea', Brown: '#6b4a35', Red: '#b8292f', Orange: '#d9702a', Blue: '#2a55a8', Green: '#3f7a45' } },
+  boots:   { name: 'Boots',   colours: { Brown: '#3a2a22', Black: '#1f2126', Grey: '#7d838c', White: '#e4e7ea', Tan: '#a67c4d', Red: '#96292d', Blue: '#2a4a8c', Green: '#4b5c3a' } },
+  board:   { name: 'Board',   colours: { Gold: '#d9a935', Red: '#c4302f', Orange: '#dc6a24', Green: '#3c8f56', Blue: '#2b68c4', Purple: '#7442a8', White: '#e9ebee', Black: '#25272e' } },
+};
+const originalOutfit = () => Object.fromEntries(Object.entries(OUTFIT).map(([part, { colours }]) => [part, Object.values(colours)[0]]));
+
+// Your outfit is kept in this browser, like the best score.
+const OUTFIT_KEY = 'snowboarding-outfit';
+function loadOutfit() {
+  const outfit = originalOutfit();
+  try {
+    const saved = JSON.parse(localStorage.getItem(OUTFIT_KEY)) || {};
+    for (const part in OUTFIT) if (Object.values(OUTFIT[part].colours).includes(saved[part])) outfit[part] = saved[part];
+  } catch (error) { /* nothing saved, or saving is turned off */ }
+  return outfit;
+}
+function saveOutfit(outfit) {
+  try {
+    localStorage.setItem(OUTFIT_KEY, JSON.stringify(outfit));
+  } catch (error) { /* saving is turned off */ }
+}
+
 // ---------- The snowboarder ----------
 function addRider(THREE, scene) {
-  const paint = (color, roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness });
-  // His outfit. Change these colours to give him different clothes.
-  const jacket = paint('#1c8585'), panel = paint('#f0e6d2'), trim = paint('#10494d');
-  const pants = paint('#b3966a'), boots = paint('#3a2a22');
-  const beanie = paint('#d95f2a', 0.95), glove = paint('#22242b'), scarf = paint('#22242b');
-  const frame = paint('#17181d', 0.4), strap = paint('#f0e6d2'), lens = paint('#6b4fd0', 0.1);
-  const skin = paint('#d39b76'), deck = paint('#d9a935', 0.4);
+  const paint = (color = '#ffffff', roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness });
+  // These get their colours from the outfit, in wear below.
+  const jacket = paint(), panel = paint(), trim = paint(), pants = paint(), boots = paint();
+  const beanie = paint(undefined, 0.95), glove = paint(), scarf = paint(), strap = paint();
+  const lens = paint(undefined, 0.1), deck = paint(undefined, 0.4);
+  const frame = paint('#17181d', 0.4), skin = paint('#d39b76');
+  const wear = (outfit) => {
+    jacket.color.set(outfit.jacket);
+    trim.color.set(outfit.jacket).multiplyScalar(0.3);  // a darker shade of the jacket
+    for (const cloth of [panel, strap]) cloth.color.set(outfit.stripe);
+    for (const cloth of [glove, scarf]) cloth.color.set(outfit.gloves);
+    pants.color.set(outfit.pants);
+    beanie.color.set(outfit.beanie);
+    lens.color.set(outfit.goggles);
+    boots.color.set(outfit.boots);
+    deck.color.set(outfit.board);
+  };
   beanie.side = lens.side = THREE.DoubleSide;
 
   const root = new THREE.Group();   // sits on the snow and points where you're going
@@ -1372,7 +1470,7 @@ function addRider(THREE, scene) {
   };
 
   // Puts the model where the rider is, tilted to match the snow.
-  return function showRider(rider) {
+  function showRider(rider) {
     const { x, y, z, heading } = rider;
     forward.set(Math.sin(heading), rider.pitch, -Math.cos(heading)).normalize();
     right.set(Math.cos(heading), rider.tilt, Math.sin(heading));
@@ -1419,7 +1517,8 @@ function addRider(THREE, scene) {
     root.updateWorldMatrix(true, true);
     reachFor(frontArm, [0.22, 1.28, -0.84], [-0.2, 0.1, -0.14], front);
     reachFor(backArm, [0.19, 1.3, 0.78], [0.2, 0.1, 0.06], back);
-  };
+  }
+  return { showRider, wear };
 }
 
 // ---------- Weather ----------
@@ -2815,6 +2914,77 @@ function makeRestartKey(restart) {
   };
 }
 
+// ---------- The menu ----------
+// Opens with P, the Menu button, or a moment after you finish. wear puts an outfit on the
+// snowboarder, and opened, closed and restart tell the game what to do.
+function makeMenu({ wear, opened, closed, restart }) {
+  const find = (id) => document.getElementById(id);
+  const outfit = loadOutfit(), swatches = [];
+  const dress = (changes) => {
+    Object.assign(outfit, changes);
+    wear(outfit);
+    for (const { button, part, colour } of swatches) button.setAttribute('aria-pressed', outfit[part] === colour);
+  };
+  const change = (changes) => {
+    dress(changes);
+    saveOutfit(outfit);
+  };
+
+  for (const part in OUTFIT) {
+    const row = document.createElement('div'), name = document.createElement('span'), colours = document.createElement('div');
+    row.className = 'part';
+    name.className = 'name';
+    name.textContent = OUTFIT[part].name;
+    colours.className = 'colours';
+    for (const [colourName, colour] of Object.entries(OUTFIT[part].colours)) {
+      const button = document.createElement('button');
+      button.style.setProperty('--colour', colour);
+      button.title = colourName;
+      button.setAttribute('aria-label', `${OUTFIT[part].name}: ${colourName}`);
+      button.addEventListener('click', () => change({ [part]: colour }));
+      swatches.push({ button, part, colour });
+      colours.append(button);
+    }
+    row.append(name, colours);
+    find('parts').append(row);
+  }
+  dress({});
+
+  const letGoOfKeys = () => { for (const code in keys) keys[code] = code === 'stickX' ? 0 : false; };
+  function open() {
+    if (menuOpen) return;
+    menuOpen = true;
+    letGoOfKeys();
+    const { finished, score } = opened();
+    find('menu-title').textContent = finished ? 'Finish!' : 'Paused';
+    find('menu-score').textContent = `Score ${score.toLocaleString('en-US')} · Best ${bestScore.toLocaleString('en-US')}`;
+    document.body.classList.add('in-menu');
+    find('keep-riding').focus({ preventScroll: true });
+  }
+  function close() {
+    if (!menuOpen) return;
+    menuOpen = false;
+    letGoOfKeys();
+    document.activeElement?.blur();
+    document.body.classList.remove('in-menu');
+    closed();
+  }
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.code === 'KeyP') menuOpen ? close() : open();
+    else if (event.code === 'Escape') close();
+  });
+  find('open-menu').addEventListener('click', open);
+  find('keep-riding').addEventListener('click', close);
+  find('start-again').addEventListener('click', () => { close(); restart(); });
+  find('original').addEventListener('click', () => change(originalOutfit()));
+  find('surprise').addEventListener('click', () => {
+    const pick = (list) => list[Math.floor(Math.random() * list.length)];
+    change(Object.fromEntries(Object.keys(OUTFIT).map((part) => [part, pick(Object.values(OUTFIT[part].colours))])));
+  });
+  return open;
+}
+
 // ---------- Start ----------
 function start(THREE) {
   setUpTouch();
@@ -2862,7 +3032,7 @@ function start(THREE) {
   const showWeather = makeWeather(THREE, { scene, sky, sunlight, skylight });
 
   const rider = makeRider();
-  const showRider = addRider(THREE, scene);
+  const { showRider, wear } = addRider(THREE, scene);
   const showSpray = addSpray(THREE, scene);
   const moveSnow = makeTracks(THREE);
   const { showTricks, clearTricks } = makeTrickLabels();
@@ -2905,17 +3075,77 @@ function start(THREE) {
   let lastTime = null;
   let waiting = 0;                // time that hasn't been turned into movement yet
   let before = { ...rider };      // where the rider was one step ago
-  const checkRestart = makeRestartKey(() => {
+  let finishedFor = 0;            // seconds since you crossed the finish line
+  const restart = () => {
+    finishedFor = 0;
     Object.assign(rider, makeRider());  // back to the top with everything reset
     before = { ...rider };
     waiting = 0;
     clearTricks();
     followRider(rider, Infinity);       // jump the camera straight there
+  };
+  const checkRestart = makeRestartKey(restart);
+
+  // In the menu the run is frozen, and a copy of the snowboarder stands at the top of the
+  // hill to show off the outfit. Drag to turn the camera around him.
+  const MENU_AFTER = 2.5;         // seconds after the finish that the menu opens
+  const menuBox = document.getElementById('menu'), cameraWas = new THREE.Vector3();
+  let model = null, around = 0, dragging = null;
+  const openMenu = makeMenu({
+    wear,
+    restart,
+    opened() {
+      cameraWas.copy(camera.position);
+      model = makeRider();
+      for (let i = 0; i < 240; i++) updateLooks(model, {}, STEP);  // settle into standing
+      around = -0.85;
+      return rider;
+    },
+    closed() {
+      dragging = null;
+      camera.clearViewOffset();
+      resize();
+      camera.position.copy(cameraWas);
+    },
   });
+  renderer.domElement.addEventListener('pointerdown', (event) => {
+    if (menuOpen) dragging = { finger: event.pointerId, x: event.clientX };
+  });
+  window.addEventListener('pointermove', (event) => {
+    if (!dragging || event.pointerId !== dragging.finger) return;
+    around += (event.clientX - dragging.x) * 0.01;
+    dragging.x = event.clientX;
+  });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { dragging = null; });
+
+  function showMenuScene(dt) {
+    for (let time = 0; time < dt; time += STEP) updateLooks(model, {}, STEP);
+    showRider(model);
+    // Fit him into the part of the screen that the menu doesn't cover.
+    const width = window.innerWidth, height = window.innerHeight, tall = height > width;
+    const freeWide = tall ? width : width - menuBox.offsetWidth, freeHigh = tall ? height - menuBox.offsetHeight : height;
+    camera.fov = 35;
+    const far = Math.max(2.5 / freeHigh, 2.5 / freeWide) * height / 2 / Math.tan(camera.fov * Math.PI / 360);
+    const x = model.x + Math.cos(around) * far, z = model.z + Math.sin(around) * far;
+    camera.position.set(x, Math.max(model.y + 1.5, groundHeight(x, z) + 0.5), z);
+    camera.lookAt(model.x, model.y + 0.95, model.z);
+    camera.setViewOffset(width, height, (width - freeWide) / 2, (height - freeHigh) / 2, width, height);
+    moveSunlight(model);
+    moveSnow(model, showWeather(dt, renderer.domElement.height, model), dt);
+    sky.position.copy(camera.position);
+    renderer.render(scene, camera);
+  }
+
   renderer.setAnimationLoop((now) => {
     const dt = lastTime === null ? 0 : Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
     checkRestart(now);
+    finishedFor = rider.finished ? finishedFor + dt : 0;
+    if (finishedFor >= MENU_AFTER && finishedFor - dt < MENU_AFTER) openMenu();  // only once
+    if (menuOpen) {
+      showMenuScene(dt);
+      return;
+    }
 
     waiting += dt;
     while (waiting >= STEP) {
