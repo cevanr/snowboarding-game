@@ -1266,6 +1266,119 @@ function addSnowfall(THREE, scene) {
   };
 }
 
+// ---------- Snow spray ----------
+// Snow kicks up when you turn, brake, land or crash. It only changes how things look.
+function addSpray(THREE, scene) {
+  const COUNT = usingTouch() ? 500 : 1100;   // the most bits of snow in the air at once
+  const spots = new Float32Array(COUNT * 3), speeds = new Float32Array(COUNT * 3);
+  const looks = new Float32Array(COUNT * 2);  // the size and how solid each bit looks
+  const ages = new Float32Array(COUNT).fill(9), lives = new Float32Array(COUNT).fill(1);
+  const sizes = new Float32Array(COUNT);
+  const geometry = new THREE.BufferGeometry();
+  const spotData = new THREE.BufferAttribute(spots, 3).setUsage(THREE.DynamicDrawUsage);
+  const lookData = new THREE.BufferAttribute(looks, 2).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', spotData);
+  geometry.setAttribute('look', lookData);
+  const uniforms = { pixels: { value: 1 }, shade: { value: 1 } };
+  const spray = new THREE.Points(geometry, new THREE.ShaderMaterial({
+    uniforms, transparent: true, depthWrite: false,
+    vertexShader: `
+      attribute vec2 look;
+      uniform float pixels;
+      varying float vSolid;
+      void main() {
+        vec4 seen = viewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * seen;
+        gl_PointSize = clamp(look.x * pixels / max(0.5, -seen.z), 1.0, 60.0);
+        vSolid = look.y;
+      }`,
+    fragmentShader: `
+      uniform float shade;
+      varying float vSolid;
+      void main() {
+        float dot = smoothstep(0.5, 0.1, length(gl_PointCoord - 0.5));
+        gl_FragColor = vec4(vec3(0.97, 0.99, 1.0) * shade, dot * vSolid);
+      }`,
+  }));
+  spray.frustumCulled = false;
+  scene.add(spray);
+
+  const between = (low, high) => low + Math.random() * (high - low);
+  let next = 0, owed = 0, lastMode = 'snow';
+
+  // Throws one bit of snow from the board. along and across say where on the board it starts
+  // and which way it goes (forward is +, right is +), and up is how fast it rises.
+  const kick = (rider, from, to, up) => {
+    const sin = Math.sin(rider.heading), cos = Math.cos(rider.heading), i = next;
+    next = (next + 1) % COUNT;
+    spots[i * 3] = rider.x + sin * from.along + cos * from.across;
+    spots[i * 3 + 1] = rider.y + 0.06;
+    spots[i * 3 + 2] = rider.z - cos * from.along + sin * from.across;
+    speeds[i * 3] = sin * to.along + cos * to.across;
+    speeds[i * 3 + 1] = up + rider.climb * 0.6;
+    speeds[i * 3 + 2] = -cos * to.along + sin * to.across;
+    ages[i] = 0;
+    lives[i] = between(0.35, 0.85);
+    sizes[i] = Math.random() < 0.25 ? between(0.3, 0.6) : between(0.07, 0.19);  // puffs and specks
+  };
+  // A ring of snow flying out in every direction.
+  const burst = (rider, count, power) => {
+    for (let i = 0; i < count; i++) {
+      const way = Math.random() * Math.PI * 2, fast = between(0.4, 1) * power;
+      kick(rider, { along: between(-0.8, 0.8), across: between(-0.2, 0.2) },
+        { along: Math.cos(way) * fast + rider.speed * 0.5, across: Math.sin(way) * fast }, between(0.8, 2.8) * (0.5 + power / 8));
+    }
+  };
+
+  return function showSpray(rider, dt, pixels, shade) {
+    uniforms.pixels.value = pixels;
+    uniforms.shade.value = shade;
+    const fast = Math.abs(rider.speed), way = Math.sign(rider.speed);
+    const onGround = rider.mode === 'snow' || (rider.mode === 'crash' && rider.y < groundHeight(rider.x, rider.z) + 0.3);
+
+    if (rider.mode === 'snow' && lastMode === 'air') burst(rider, Math.round(rider.squash * 190), 2 + rider.squash * 4);
+    if (rider.mode === 'crash' && lastMode !== 'crash') burst(rider, 170, 5);
+    lastMode = rider.mode;
+
+    if (onGround && fast > 3) {
+      const power = Math.min(1, (fast - 3) / 17);
+      const turning = rider.mode === 'snow' ? Math.abs(rider.turn) * (1 - rider.skid) : 0;
+      const skidding = rider.mode === 'crash' ? 0.5 : rider.skid;
+      owed += (turning * 420 + skidding * 620) * power * dt;
+      const outside = -Math.sign(rider.turn) * way;  // turns throw snow away from the middle
+      for (; owed >= 1; owed--) {
+        if (Math.random() * (turning * 420 + skidding * 620) < turning * 420) {
+          kick(rider, { along: between(-0.85, 0.5) * way, across: outside * 0.12 },
+            { along: rider.speed * between(0.3, 0.65), across: outside * between(1.5, 6) * power }, between(0.8, 3.6) * power);
+        } else {
+          kick(rider, { along: way * 0.2, across: between(-0.85, 0.85) },
+            { along: rider.speed * between(0.65, 1.1), across: between(-2.5, 2.5) }, between(1, 4.2) * power);
+        }
+      }
+    } else {
+      owed = 0;
+    }
+
+    // Move every bit of snow. They fall, slow down in the air, spread out and fade away.
+    const slow = Math.exp(-1.6 * dt);
+    for (let i = 0; i < COUNT; i++) {
+      ages[i] += dt;
+      const t = ages[i] / lives[i];
+      if (t >= 1) {
+        looks[i * 2 + 1] = 0;
+        continue;
+      }
+      speeds[i * 3] *= slow;
+      speeds[i * 3 + 1] -= 9 * dt;
+      speeds[i * 3 + 2] *= slow;
+      for (let j = 0; j < 3; j++) spots[i * 3 + j] += speeds[i * 3 + j] * dt;
+      looks[i * 2] = sizes[i] * (1 + t * 1.3);
+      looks[i * 2 + 1] = (1 - t) * (sizes[i] > 0.2 ? 0.5 : 0.95);
+    }
+    spotData.needsUpdate = lookData.needsUpdate = true;
+  };
+}
+
 // Blends the weather and the time of day together.
 function makeWeather(THREE, { scene, sky, sunlight, skylight }) {
   const showSnowfall = addSnowfall(THREE, scene);
@@ -2282,6 +2395,7 @@ function start(THREE) {
 
   const rider = makeRider();
   const showRider = addRider(THREE, scene);
+  const showSpray = addSpray(THREE, scene);
   const { showTricks, clearTricks } = makeTrickLabels();
 
   // The camera floats behind the rider and catches up smoothly.
@@ -2355,6 +2469,7 @@ function start(THREE) {
     moveSunlight(view);
     showTricks(rider);
     showWeather(dt, renderer.domElement.height, view);
+    showSpray(view, dt, renderer.domElement.height, 0.5 + 0.5 * Math.min(1, skylight.intensity / 1.9));
 
     sky.position.copy(camera.position);  // the sky always stays far away
     renderer.render(scene, camera);
