@@ -415,6 +415,7 @@ function makeRider() {
     finished: false,         // true once you've crossed the finish line
     chain: 0,                // tricks linked together without touching the snow
     grind: null,             // which grind you're doing, from GRINDS
+    grindName: '', grindEnd: 0,
     hopped: false,           // left the snow or rail with Space
     offRail: false,          // in the air after a rail, so the board swings straight again
     slid: 0,                 // metres slid along this rail
@@ -599,36 +600,67 @@ function turnFlip(rider, keys, dt) {
 }
 
 // ---------- Trick names ----------
-const RAIL_NAMES = { handrail: 'Handrail', ledge: 'Ledge', rail: 'Rail' };
+// The rider is "regular" (left foot forward), so their chest faces right.
 
 // Every grind, with how the board sits while you slide. turn is how sideways the board is
-// in degrees, tip is how far the nose dips (+) or lifts (-), end is which part of the board
-// is on the rail in metres (+ is the nose, - is the tail), and points is per metre.
+// in degrees, tip is how far the front end dips (+) or lifts (-), end is which part of the
+// board is on the rail in metres (+ is the front end, - is the back end), and points is per metre.
+// sided means the name starts with Frontside or Backside.
 const GRINDS = {
-  fifty:     { name: '50-50',         turn: 0,  tip: 0,     end: 0,    points: 10 },
-  nosePress: { name: 'Nose Press',    turn: 0,  tip: 0.22,  end: 0,    points: 14 },
-  tailPress: { name: 'Tail Press',    turn: 0,  tip: -0.22, end: 0,    points: 14 },
-  crooked:   { name: 'Crooked Grind', turn: 40, tip: 0.12,  end: 0,    points: 15 },
-  feeble:    { name: 'Feeble Grind',  turn: 40, tip: -0.12, end: 0,    points: 15 },
-  board:     { name: 'Boardslide',    turn: 90, tip: 0,     end: 0,    points: 12 },
-  noseSlide: { name: 'Nose Slide',    turn: 90, tip: 0,     end: 0.6,  points: 16 },
-  tailSlide: { name: 'Tail Slide',    turn: 90, tip: 0,     end: -0.6, points: 16 },
+  fifty:     { name: '50-50',     turn: 0,  tip: 0,     end: 0,    points: 10 },
+  nosePress: { name: 'Nosepress', turn: 0,  tip: 0.22,  end: 0,    points: 14 },
+  tailPress: { name: 'Tailpress', turn: 0,  tip: -0.22, end: 0,    points: 14 },
+  crooked:   { name: 'Crooked',   turn: 35, tip: 0.2,   end: 0,    points: 16, sided: true },
+  feeble:    { name: 'Feeble',    turn: 40, tip: 0.06,  end: 0,    points: 15, sided: true },
+  smith:     { name: 'Smith',     turn: 40, tip: 0.1,   end: 0,    points: 15, sided: true },
+  board:     { name: 'Boardslide', turn: 90, tip: 0,    end: 0,    points: 12, sided: true },
+  lip:       { name: 'Lipslide',  turn: 90, tip: 0,     end: 0,    points: 13, sided: true },
+  noseSlide: { name: 'Noseslide', turn: 90, tip: 0,     end: 0.6,  points: 16, sided: true },
+  tailSlide: { name: 'Tailslide', turn: 90, tip: 0,     end: -0.6, points: 16, sided: true },
 };
 
 // Picks the grind from how the board hits the rail.
-// lean: how far the board is turned from the rail. noseDip: how far the nose points down.
-// contact: which part of the board hit (+ is toward the nose, - is toward the tail).
-function pickGrind(lean, noseDip, contact) {
+// lean: how far the board is turned from the rail. dip: how far the front end points down.
+// contact: which part of the board is over the rail (+ is the front end, - is the back end).
+function pickGrind(lean, dip, contact) {
   const degrees = Math.abs(lean) * 180 / Math.PI;
   if (degrees < 22) {
-    if (noseDip > 0.22) return GRINDS.nosePress;
-    if (noseDip < -0.22) return GRINDS.tailPress;
+    if (dip > 0.22) return GRINDS.nosePress;
+    if (dip < -0.22) return GRINDS.tailPress;
     return GRINDS.fifty;
   }
-  if (degrees < 62) return lean > 0 ? GRINDS.crooked : GRINDS.feeble;
-  if (contact > 0.28) return GRINDS.noseSlide;
-  if (contact < -0.28) return GRINDS.tailSlide;
-  return GRINDS.board;
+  const backEndCrossed = contact < -0.1;
+  if (degrees < 62) {
+    if (dip > 0.22) return GRINDS.crooked;
+    return backEndCrossed ? GRINDS.smith : GRINDS.feeble;
+  }
+  if (contact > 0.4) return GRINDS.noseSlide;
+  if (contact < -0.4) return GRINDS.tailSlide;
+  return backEndCrossed ? GRINDS.lip : GRINDS.board;
+}
+
+// Works out the grind and its full name, such as "Switch Frontside Boardslide".
+// before is the rider just before touching the rail.
+function startGrind(rider, before, rail) {
+  const across = acrossOf(rail, before.x, before.z);
+  const aim = before.heading - rail.angle, yaw = aim + before.spin;
+  // After each full half turn of a spin, the other end of the board is in front.
+  const halfTurns = Math.floor((Math.abs(before.spin) + 0.4) / Math.PI);
+  const front = (before.speed < 0 ? -1 : 1) * (halfTurns % 2 ? -1 : 1);
+  const contact = -across * Math.sin(yaw) * front;
+  rider.grind = pickGrind(rider.spin, rider.flip, contact);
+  rider.grindEnd = rider.grind.end * front;
+
+  // Frontside means your chest faced the rail on the way in. If you came in dead centre,
+  // it's the side that makes it a boardslide: sliding with your back downhill is frontside.
+  const travel = Math.sign(Math.cos(aim) * before.speed) || 1;
+  const chestFacedRail = Math.abs(across) > 0.1
+    ? -across * Math.cos(aim) > 0
+    : Math.sin(yaw) * travel > 0;
+  const words = [rider.grind.name];
+  if (rider.grind.sided) words.unshift(chestFacedRail ? 'Frontside' : 'Backside');
+  if (before.speed < 0) words.unshift('Switch');
+  rider.grindName = words.join(' ');
 }
 
 const isOverRail = (rider) => RAILS.some((rail) => {
@@ -644,20 +676,31 @@ function countHalfSpins(rider, ontoRail) {
   return quarters < 2 ? 0 : quarters / 2;
 }
 
-// Names the trick from how far you've turned, such as "Double Backflip 360".
-// It's empty until you've done at least half a spin or one full flip.
+// Names the trick the way snowboarders do. It's empty until you've done at least
+// half a spin or one full flip.
+//   Over the nose is a Tamedog, and over the tail is a Wildcat. A double Wildcat is a Supercat.
+//   Flipping and spinning together is a Misty (forward) or a Rodeo (backward). Those count
+//   every turn added up, so one flip plus a 180 is a 540.
+//   Spinning frontside opens your chest downhill first. Doing that from switch is a Cab.
 function trickName(rider, ontoRail = false) {
-  if (rider.mode === 'rail') return `${RAIL_NAMES[rider.rail.type]} ${rider.grind.name}`;
+  if (rider.mode === 'rail') return rider.grindName;
   const flips = Math.floor((Math.abs(rider.flip) + SAFE_TILT) / FULL_TURN);
-  const halfSpins = countHalfSpins(rider, ontoRail);
-  const words = [];
-  if (flips > 0) {
-    if (flips > 1) words.push(['Double', 'Triple', 'Quad'][flips - 2] || `${flips}x`);
-    words.push(rider.flip > 0 ? 'Front Flip' : 'Backflip');
+  const degrees = countHalfSpins(rider, ontoRail) * 180;
+  if (!flips && !degrees) return '';
+
+  const forward = rider.flip > 0, isSwitch = rider.backwards;
+  const many = flips > 1 ? `${['Double', 'Triple', 'Quad'][flips - 2] || `${flips}x`} ` : '';
+  if (!degrees) {
+    const flip = flips === 2 && !forward ? 'Supercat' : many + (forward ? 'Tamedog' : 'Wildcat');
+    return isSwitch ? `Switch ${flip}` : flip;
   }
-  if (halfSpins > 0) words.push(halfSpins * 180);
-  if (words.length && rider.backwards) words.unshift('Switch');  // took off riding backwards
-  return words.join(' ');
+
+  const frontside = isSwitch ? rider.spin > 0 : rider.spin < 0;
+  if (!flips && isSwitch && frontside && degrees === 180) return 'Half Cab';
+  let way = frontside ? 'Frontside' : 'Backside';
+  if (isSwitch) way = frontside ? 'Cab' : 'Switch Backside';
+  const flip = flips ? `${many}${forward ? 'Misty' : 'Rodeo'} ` : '';
+  return `${way} ${flip}${degrees + flips * 360}`;
 }
 
 // Bigger tricks are worth a lot more: a 180 is 100 points, a 360 is 250, a 540 is 450,
@@ -773,7 +816,7 @@ function slideRail(rider, dt) {
   const along = alongOf(rail, rider.x, rider.z) + way * rider.speed * dt;
   // Sit over the right part of the board: the middle, the nose or the tail.
   const noseSide = Math.sign(Math.sin(rider.heading + rider.spin - rail.angle));
-  const across = ease(acrossOf(rail, rider.x, rider.z), -rider.grind.end * noseSide, 14, dt);
+  const across = ease(acrossOf(rail, rider.x, rider.z), -rider.grindEnd * noseSide, 14, dt);
   Object.assign(rider, spotOn(rail, along, across));
   rider.y = railTop(rail, along);
   rider.climb = rail.slope * way * rider.speed;
@@ -805,12 +848,9 @@ function catchRail(rider, beforeY, dt) {
     const rollingOn = !rider.hopped && along < 0.5 && Math.abs(rider.y - top) < 0.35 && rider.climb < 2;
     if (landing || rollingOn) {
       rider.y = top;
-      const across = acrossOf(rail, rider.x, rider.z);
+      const before = { ...rider };
       if (landedUpright(rider, rail)) {
-        // rider.flip tips the end you're moving toward, which is the tail if you're backwards.
-        const noseDip = rider.flip * (rider.speed < 0 ? -1 : 1);
-        const contact = -across * Math.sin(rider.heading + rider.spin - rail.angle);
-        rider.grind = pickGrind(rider.spin, noseDip, contact);
+        startGrind(rider, before, rail);
         rider.mode = 'rail';
         rider.rail = rail;
         rider.slid = 0;
@@ -859,7 +899,7 @@ function updateLooks(rider, keys, dt) {
   const side = rider.spin < 0 ? -1 : 1;
   if (rider.mode !== 'air') rider.spin = ease(rider.spin, side * turn * Math.PI / 180, onRail ? 12 : 8, dt);
   if (lying) rider.flip = ease(rider.flip, (Math.sign(rider.flip) || 1) * Math.PI / 2, 9, dt);
-  else if (rider.mode !== 'air') rider.flip = ease(rider.flip, rider.backwards ? -tip : tip, 8, dt);
+  else if (rider.mode !== 'air') rider.flip = ease(rider.flip, tip, 8, dt);
 
   // Tip the board to match the snow or the rail, and level out in the air.
   let pitch = slopeAlong(rider.x, rider.z, rider.heading);
@@ -1656,6 +1696,15 @@ function saveBest(score) {
   return true;
 }
 
+// Shrinks a label if it's too long for the screen.
+function fitLabel(label) {
+  label.style.fontSize = '';
+  const room = window.innerWidth - label.parentElement.offsetLeft - 24;
+  if (label.offsetWidth <= room) return;
+  const size = parseFloat(getComputedStyle(label).fontSize);
+  label.style.fontSize = `${size * room / label.offsetWidth}px`;
+}
+
 function makeTrickLabels() {
   const box = document.getElementById('tricks'), total = document.getElementById('score');
   const doing = box.querySelector('.doing');  // the trick happening right now
@@ -1679,6 +1728,7 @@ function makeTrickLabels() {
       if (crashed || points) paintWords(label, name ? 'points' : '', crashed ? 'Crash!' : `+${points}`);
       addDrips(label);
       box.insertBefore(label, doing);
+      fitLabel(label);
       setTimeout(() => label.classList.add('fading'), 2500);
       setTimeout(() => label.remove(), 3000);
       if (box.children.length > 5) box.firstElementChild.remove();
@@ -1695,6 +1745,7 @@ function makeTrickLabels() {
       if (name) {
         paintWords(doing, 'name', name);
         if (points) paintWords(doing, 'points', `+${points}`);
+        fitLabel(doing);
       }
     }
     if (rider.score !== shownScore) {
