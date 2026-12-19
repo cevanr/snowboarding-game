@@ -339,6 +339,8 @@ function setUpTouch() {
     x *= shrink / REACH;
     y *= shrink / REACH;
     knob.style.transform = `translate(${x * REACH}px, ${y * REACH}px)`;
+    const gentle = Math.max(0, Math.abs(x) - 0.15) / 0.85;  // ignores tiny wobbles
+    keys.stickX = Math.sign(x) * gentle;
     keys.KeyA = x < -0.38;
     keys.KeyD = x > 0.38;
     keys.KeyW = y < -0.5;
@@ -384,8 +386,9 @@ const TURN_SPEED = 1.9;      // how quickly A and D turn you
 const GRAVITY = 14;          // how fast you fall
 const POP = 6;               // how hard Space jumps
 const RAIL_HOP = 4;          // a smaller hop from the little ramp in front of a rail
-const FLIP_SPEED = 9;        // how fast flips turn (one full flip takes about 0.7 seconds)
-const SPIN_SPEED = 7.5;      // how fast spins turn (a full 360 takes about 0.9 seconds)
+const FLIP_SPEED = 9.5;      // how fast flips turn (one full flip takes a bit under a second)
+const SPIN_SPEED = 8;        // how fast spins turn (a full 360 takes about 0.9 seconds)
+const GLIDE = 8;             // how quickly a flip comes to rest (smaller is softer)
 const TAP_TIME = 0.2;        // a press shorter than this does exactly one flip
 const SAFE_TILT = 0.9;       // how far from upright you can land without crashing
 const CRASH_TIME = 1.7;      // seconds before you're riding again
@@ -398,18 +401,20 @@ function makeRider() {
     rail: null,              // the rail being ridden, if any
     x: 0, y: groundHeight(0, 0), z: 0,
     heading: 0,              // the way the board points: 0 is downhill, and it can go all the way around
-    turn: 0,
+    steer: 0, turn: 0,       // how hard you're steering, and how hard you're really turning
     speed: 6,                // below 0 means you're sliding backwards
     backwards: false, look: 0,
     climb: 0,                // how fast you're going up (+) or down (-)
     jumpHeld: false,         // so holding Space only jumps once
     jumpWait: 0,             // remembers a Space press from just before landing
     flip: 0,                 // how far you've flipped: + is forward, - is backward
+    flipRate: 0,             // how fast the flip is turning right now
     flipWay: 0,              // 1 or -1 while a flip is turning, 0 when it isn't
     flipGoal: 0,             // the next upright angle
     flipHeld: 0,             // how long the flip key has been held
     spin: 0,                 // how far you've spun in the air: + is right, - is left
     spinRate: 0,
+    spinPush: 0, flipPush: 0,  // these build up first, so turns start gently
     ready: {},               // which of WASD have been let go since take-off
     score: 0,
     finished: false,         // true once you've crossed the finish line
@@ -501,11 +506,14 @@ const isFinished = (rider) => rider.z < -COURSE_LENGTH;
 const isBraking = (rider, keys) => !!keys.KeyS || (isFinished(rider) && !keys.KeyW);
 
 function rideSnow(rider, keys, dt) {
-  const steer = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  // A touch stick can steer gently. Keys are all or nothing.
+  const steer = keys.stickX || (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   const braking = isBraking(rider, keys);
 
   // Turning: there's no limit, so you can spin all the way around.
-  rider.turn = ease(rider.turn, steer, 9, dt);
+  // Smoothing it twice makes the board roll gently into and out of each turn.
+  rider.steer = ease(rider.steer, steer, 16, dt);
+  rider.turn = ease(rider.turn, rider.steer, 10, dt);
   rider.heading += rider.turn * TURN_SPEED * dt;
 
   // The hill pulls you down whichever way you face. Facing uphill you slow down,
@@ -550,19 +558,31 @@ function airKey(rider, keys, code) {
   return !!keys[code] && !!rider.ready[code];
 }
 
+// Pulls an angle gently to a target, like a soft spring that never bounces.
+// Returns the new speed of the turn.
+function settle(angle, rate, target, stiffness, dt) {
+  return rate + (stiffness * stiffness * (target - angle) - 2 * stiffness * rate) * dt;
+}
+
 // A spins left and D spins right. Let go to stop.
 function turnSpin(rider, keys, dt) {
   const left = airKey(rider, keys, 'KeyA'), right = airKey(rider, keys, 'KeyD');
   const way = (right ? 1 : 0) - (left ? 1 : 0);
-  rider.spinRate = ease(rider.spinRate, way * SPIN_SPEED, 12, dt);
-  rider.spin += rider.spinRate * dt;
-  if (way === 0) {
-    // Nearly lined up, forwards or backwards: straighten the board. After a rail it
-    // always swings straight. Above a rail it stays put, so you can pick your grind.
-    const off = rider.spin - Math.round(rider.spin / Math.PI) * Math.PI;
-    if (rider.offRail) rider.spin -= off * (1 - Math.exp(-13 * dt));
-    else if (Math.abs(off) < SAFE_TILT && !isOverRail(rider)) rider.spin -= off * (1 - Math.exp(-7 * dt));
+  // Once you let go, the board glides to the nearest way it can land, forwards or backwards.
+  // After a rail it always swings straight. Above a rail it stays put, so you can pick your grind.
+  const glide = rider.spin + rider.spinRate / 9;  // where it would stop by itself
+  const landing = Math.round((rider.offRail ? rider.spin : glide) / Math.PI) * Math.PI;
+  rider.spinPush = way === 0 ? rider.spinRate : ease(rider.spinPush, way * SPIN_SPEED, 20, dt);
+  if (way !== 0) {
+    rider.spinRate = ease(rider.spinRate, rider.spinPush, 14, dt);
+  } else if (rider.offRail) {
+    rider.spinRate = settle(rider.spin, rider.spinRate, landing, 17, dt);
+  } else if (Math.abs(glide - landing) < SAFE_TILT && !isOverRail(rider)) {
+    rider.spinRate = settle(rider.spin, rider.spinRate, landing, 9, dt);
+  } else {
+    rider.spinRate = ease(rider.spinRate, 0, 12, dt);
   }
+  rider.spin += rider.spinRate * dt;
 }
 
 // W (or I) is a front flip and S (or K) is a backflip. A tap does one full flip.
@@ -573,12 +593,17 @@ function turnFlip(rider, keys, dt) {
   if (rider.flipWay === 0) {
     const way = front ? 1 : back ? -1 : 0;
     if (way === 0) {
-      // Nearly upright: straighten up. Otherwise you're stuck until you press again.
-      const tilt = tiltFromUpright(rider);
-      if (Math.abs(tilt) < SAFE_TILT) rider.flip -= tilt * (1 - Math.exp(-8 * dt));
+      // Glide upright if you're close. Otherwise you're stuck until you press again.
+      const glide = rider.flip + rider.flipRate / GLIDE;
+      const upright = Math.round(glide / FULL_TURN) * FULL_TURN;
+      rider.flipRate = Math.abs(glide - upright) < SAFE_TILT
+        ? settle(rider.flip, rider.flipRate, upright, GLIDE, dt)
+        : ease(rider.flipRate, 0, 12, dt);
+      rider.flip += rider.flipRate * dt;
       return;
     }
     rider.flipWay = way;
+    rider.flipPush = rider.flipRate;
     rider.flipHeld = 0;
     const turns = rider.flip / FULL_TURN;
     rider.flipGoal = (way > 0 ? Math.floor(turns + 0.2) + 1 : Math.ceil(turns - 0.2) - 1) * FULL_TURN;
@@ -586,16 +611,17 @@ function turnFlip(rider, keys, dt) {
 
   const holding = rider.flipWay > 0 ? front : back;
   if (holding) rider.flipHeld += dt;
-  rider.flip += rider.flipWay * FLIP_SPEED * dt;
+  // Speed up smoothly. Near the end of a single flip, it glides to a stop.
+  const left = (rider.flipGoal - rider.flip) * rider.flipWay;
+  rider.flipPush = ease(rider.flipPush, rider.flipWay * FLIP_SPEED, 24, dt);
+  rider.flipRate = ease(rider.flipRate, rider.flipPush, 18, dt);
+  rider.flip += rider.flipRate * dt;
 
   const reachedGoal = (rider.flip - rider.flipGoal) * rider.flipWay >= 0;
   if (holding) {
     if (reachedGoal) rider.flipGoal += rider.flipWay * FULL_TURN;
-  } else if (reachedGoal) {
-    rider.flip = rider.flipGoal;
-    rider.flipWay = 0;
-  } else if (rider.flipHeld >= TAP_TIME) {
-    rider.flipWay = 0;
+  } else if (reachedGoal || left < Math.abs(rider.flipRate) / GLIDE || rider.flipHeld >= TAP_TIME) {
+    rider.flipWay = 0;  // from here it glides to a stop
   }
 }
 
@@ -625,13 +651,13 @@ const GRINDS = {
 function pickGrind(lean, dip, contact) {
   const degrees = Math.abs(lean) * 180 / Math.PI;
   if (degrees < 22) {
-    if (dip > 0.22) return GRINDS.nosePress;
-    if (dip < -0.22) return GRINDS.tailPress;
+    if (dip > 0.14) return GRINDS.nosePress;
+    if (dip < -0.14) return GRINDS.tailPress;
     return GRINDS.fifty;
   }
   const backEndCrossed = contact < -0.1;
   if (degrees < 62) {
-    if (dip > 0.22) return GRINDS.crooked;
+    if (dip > 0.14) return GRINDS.crooked;
     return backEndCrossed ? GRINDS.smith : GRINDS.feeble;
   }
   if (contact > 0.4) return GRINDS.noseSlide;
@@ -756,7 +782,7 @@ function landedUpright(rider, rail = null) {
   const sideways = !rail && Math.abs(rider.spin) > SAFE_TILT;
 
   rider.flip = tiltFromUpright(rider);
-  rider.flipWay = 0;
+  rider.flipWay = rider.flipRate = 0;
   if (Math.abs(rider.flip) <= SAFE_TILT && !sideways) {
     if (name) scoreTrick(rider, name, points);
     return true;
@@ -770,7 +796,7 @@ function landedUpright(rider, rail = null) {
 
 // Slide to a near stop in the snow, then get back up.
 function tumble(rider, dt) {
-  rider.turn = ease(rider.turn, 0, 9, dt);
+  rider.steer = rider.turn = ease(rider.turn, 0, 9, dt);
   rider.speed = ease(rider.speed, rider.speed < 0 ? -3 : 3, 2.2, dt);
   goForward(rider, dt);
   rider.climb -= GRAVITY * dt;
@@ -791,7 +817,7 @@ function tumble(rider, dt) {
 function flyThroughAir(rider, keys, dt) {
   turnFlip(rider, keys, dt);
   turnSpin(rider, keys, dt);
-  rider.turn = ease(rider.turn, 0, 5, dt);
+  rider.steer = rider.turn = ease(rider.turn, 0, 5, dt);
   goForward(rider, dt);
   rider.climb -= GRAVITY * dt;
   rider.y += rider.climb * dt;
@@ -810,7 +836,7 @@ function slideRail(rider, dt) {
   const rail = rider.rail;
   // The board faces either down or up the rail. The spin on top of that is the grind.
   const way = Math.cos(rider.heading - rail.angle) >= 0 ? 1 : -1;
-  rider.turn = ease(rider.turn, 0, 9, dt);
+  rider.steer = rider.turn = ease(rider.turn, 0, 9, dt);
   changeSpeed(rider, PUSH * way, 0, dt);
 
   const along = alongOf(rail, rider.x, rider.z) + way * rider.speed * dt;
