@@ -12,24 +12,46 @@
     padding: 24px; text-align: center; color: #17405f;
     font: 600 20px/1.5 system-ui, sans-serif;
   }
+  @font-face {
+    font-family: 'Painted'; font-display: swap;
+    src: url('https://cdn.jsdelivr.net/npm/@fontsource/permanent-marker@5.1.0/files/permanent-marker-latin-400-normal.woff2') format('woff2');
+  }
+  /* Messy paint: wobbly letters, rough edges, a smeared white undercoat, drips and splats. */
+  .paint {
+    position: relative; width: max-content; padding: 4px 10px; white-space: pre;
+    color: var(--paint); filter: url(#rough);
+    font: 34px/1.15 'Painted', 'Marker Felt', 'Comic Sans MS', cursive;
+    text-shadow: 3px 0 #fff, -3px 0 #fff, 0 3px #fff, 0 -3px #fff, 2px 2px #fff, -2px 2px #fff,
+      2px -2px #fff, -2px -2px #fff, 6px 4px rgba(255, 255, 255, 0.75), -5px 3px rgba(255, 255, 255, 0.6);
+  }
+  .paint .letter { display: inline-block; }
+  .paint .points { margin-left: 14px; font-size: 1.15em; }
+  .paint i { position: absolute; background: var(--paint); border-radius: 50%; }
+  .paint i.drip { border-radius: 2px 2px 5px 5px; }
   #tricks {
-    position: fixed; left: 24px; bottom: 24px; pointer-events: none;
-    display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
-    font: 700 22px/1.2 system-ui, sans-serif;
+    position: fixed; left: 22px; bottom: 26px; pointer-events: none;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
   }
-  #tricks div {
-    padding: 8px 14px; border-radius: 8px; color: #fff;
-    background: rgba(20, 30, 45, 0.78); transition: opacity 0.5s;
-  }
-  #tricks .doing { background: rgba(20, 30, 45, 0.5); }
+  #tricks .paint { transform: rotate(var(--lean)); transform-origin: left; transition: opacity 0.5s; }
+  #tricks .doing { opacity: 0.8; }
   #tricks .doing:empty { display: none; }
-  #tricks .crashed { background: rgba(165, 45, 40, 0.88); }
   #tricks .fading { opacity: 0; }
+  #score {
+    position: fixed; left: 24px; top: 16px; pointer-events: none;
+    --paint: #1d3f8f; font-size: 46px; transform: rotate(-2deg);
+  }
 </style>
 </head>
 <body>
 <div id="message"></div>
-<div id="tricks"><div class="doing"></div></div>
+<div id="score" class="paint"></div>
+<div id="tricks"><div class="paint doing"></div></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="rough" x="-10%" y="-30%" width="120%" height="190%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.045 0.09" numOctaves="3" seed="4" result="noise"/>
+    <feDisplacementMap in="SourceGraphic" in2="noise" scale="4.5" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
 
 <script type="module">
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
@@ -239,6 +261,9 @@ function makeRider() {
     spin: 0,                 // how far you've spun in the air: + is right, - is left
     spinRate: 0,
     ready: {},               // which of WASD have been let go since take-off
+    score: 0,
+    chain: 0,                // tricks linked together without touching the snow
+    slid: 0,                 // metres slid along this rail
     results: [],             // finished tricks waiting to be shown on the screen
     crashTime: 0,            // time left before you get back up
     fallen: 0, skid: 0, tuck: 0, squash: 0, pitch: -SLOPE, tilt: 0,  // only for looks
@@ -256,6 +281,7 @@ function moveRider(rider, keys, dt) {
   rider.jumpWait = Math.max(0, rider.jumpWait - dt);
 
   if (rider.mode !== 'air') rider.ready = {};
+  if (rider.mode === 'snow' || rider.mode === 'crash') rider.chain = 0;
   const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
   if (rider.mode === 'snow') rideSnow(rider, keys, dt);
   else if (rider.mode === 'air') flyThroughAir(rider, keys, dt);
@@ -431,10 +457,34 @@ function trickName(rider) {
   return words.join(' ');
 }
 
+// Bigger tricks are worth a lot more: a 180 is 100 points, a 360 is 250, a 540 is 450,
+// one flip is 300 and a double flip is 750. Slides are worth 10 points a metre.
+function trickPoints(rider) {
+  let points = 0;
+  if (rider.mode === 'rail') {
+    points = rider.slid * 10;
+  } else {
+    const flips = Math.floor((Math.abs(rider.flip) + SAFE_TILT) / FULL_TURN);
+    const halfSpins = Math.floor((Math.abs(rider.spin) + SAFE_TILT) / Math.PI);
+    points = flips * (flips + 3) * 75 + halfSpins * (halfSpins + 3) * 25;
+    if (flips && halfSpins) points *= 1.2;   // both at once is harder
+    if (rider.backwards) points *= 1.2;      // so is taking off backwards
+  }
+  points *= 1 + rider.chain * 0.1;           // a small bonus for linking tricks
+  return Math.round(points / 10) * 10;
+}
+
+// Adds a finished trick to the score.
+function scoreTrick(rider, name, points) {
+  rider.score += points;
+  rider.chain += 1;
+  rider.results.push({ name, points, crashed: false });
+}
+
 // Checks a landing. Too far from upright, or too sideways on snow, means a crash.
 // A rail is fine sideways, because that's a boardslide.
 function landedUpright(rider, onRail = false) {
-  const name = trickName(rider);  // before the spin and flip are reset
+  const name = trickName(rider), points = trickPoints(rider);  // before the spin and flip are reset
 
   // Turn the spin into a new direction. An odd number of half turns lands you backwards.
   const halfTurns = Math.round(rider.spin / Math.PI);
@@ -452,10 +502,10 @@ function landedUpright(rider, onRail = false) {
   rider.flip = tiltFromUpright(rider);
   rider.flipWay = 0;
   if (Math.abs(rider.flip) <= SAFE_TILT && !sideways) {
-    if (name) rider.results.push({ name, crashed: false });
+    if (name) scoreTrick(rider, name, points);
     return true;
   }
-  rider.results.push({ name: name ? `${name} - Crash!` : 'Crash!', crashed: true });
+  rider.results.push({ name, points: 0, crashed: true });
   rider.mode = 'crash';
   rider.crashTime = CRASH_TIME;
   rider.jumpWait = 0;
@@ -517,7 +567,8 @@ function slideRail(rider, dt) {
   rider.climb = rail.slope * way * rider.speed;
 
   const leaving = along < 0 || along > rail.length;
-  if (rider.jumpWait > 0 || leaving) rider.results.push({ name: trickName(rider), crashed: false });
+  rider.slid += Math.abs(rider.speed) * dt;
+  if (rider.jumpWait > 0 || leaving) scoreTrick(rider, trickName(rider), trickPoints(rider));
   if (rider.jumpWait > 0) {
     jump(rider);
   } else if (leaving) {
@@ -543,6 +594,7 @@ function catchRail(rider, beforeY, dt) {
       if (landedUpright(rider, true)) {
         rider.mode = 'rail';
         rider.rail = rail;
+        rider.slid = 0;
         rider.speed *= Math.max(0.4, Math.abs(turned));
       }
       return;
@@ -1263,22 +1315,85 @@ function addTrees(THREE, scene, townSpots) {
   }
 }
 
-// ---------- Trick labels in the bottom left corner ----------
+// ---------- Painted trick labels and score ----------
+const PAINTS = ['#d4262c', '#1f55c4', '#7a2fb0', '#0b8a6a', '#d65a00', '#c21f78'];
+
+// Paints some words, with every letter a little crooked.
+function paintWords(parent, className, words) {
+  const part = document.createElement('span');
+  part.className = className;
+  const random = makeRandom(words.length * 31 + words.charCodeAt(0));
+  for (const character of words) {
+    const letter = document.createElement('span');
+    letter.className = 'letter';
+    letter.textContent = character;
+    letter.style.transform = `translateY(${(random() - 0.5) * 8}px) rotate(${(random() - 0.5) * 15}deg) scale(${0.94 + random() * 0.2})`;
+    part.append(letter);
+  }
+  parent.append(part);
+}
+
+// Adds a few drips running down and some splats of paint around the words.
+function addDrips(label) {
+  const add = (className, left, top, width, height) => {
+    const drop = document.createElement('i');
+    drop.className = className;
+    Object.assign(drop.style, { left: `${left}%`, top: `${top}%`, width: `${width}px`, height: `${height}px` });
+    label.append(drop);
+  };
+  for (let i = 0; i < 4; i++) add('drip', 5 + Math.random() * 88, 62, 3 + Math.random() * 3, 14 + Math.random() * 24);
+  for (let i = 0; i < 8; i++) {
+    const size = 3 + Math.random() * 7;
+    add('splat', -2 + Math.random() * 104, -5 + Math.random() * 110, size, size);
+  }
+}
+
 function makeTrickLabels() {
-  const box = document.getElementById('tricks');
+  const box = document.getElementById('tricks'), total = document.getElementById('score');
   const doing = box.querySelector('.doing');  // the trick happening right now
+  let shownDoing = '', shownScore = -1, paint = 0;
+  const newPaint = () => {
+    paint = (paint + 1) % PAINTS.length;
+    doing.style.setProperty('--paint', PAINTS[paint]);
+    doing.style.setProperty('--lean', `${-4 + Math.random() * 5}deg`);
+  };
+  newPaint();
+
   return function showTricks(rider) {
-    for (const { name, crashed } of rider.results.splice(0)) {
+    for (const { name, points, crashed } of rider.results.splice(0)) {
       const label = document.createElement('div');
-      label.textContent = name;
-      if (crashed) label.className = 'crashed';
+      label.className = crashed ? 'paint crashed' : 'paint';
+      // The finished label keeps the colour the trick had while you were doing it.
+      label.style.setProperty('--paint', crashed ? '#8f1216' : PAINTS[paint]);
+      label.style.setProperty('--lean', doing.style.getPropertyValue('--lean'));
+      if (name) paintWords(label, 'name', name);
+      paintWords(label, name ? 'points' : '', crashed ? 'Crash!' : `+${points}`);
+      addDrips(label);
       box.insertBefore(label, doing);
       setTimeout(() => label.classList.add('fading'), 2500);
       setTimeout(() => label.remove(), 3000);
       if (box.children.length > 5) box.firstElementChild.remove();
+      newPaint();
     }
+
     const name = rider.mode === 'air' || rider.mode === 'rail' ? trickName(rider) : '';
-    if (doing.textContent !== name) doing.textContent = name;
+    // Slide points tick up in 50s here, so the paint isn't redrawn constantly.
+    const points = rider.mode === 'rail' ? Math.floor(trickPoints(rider) / 50) * 50 : trickPoints(rider);
+    const words = name && `${name}|${points}`;
+    if (words !== shownDoing) {
+      shownDoing = words;
+      doing.replaceChildren();
+      if (name) {
+        paintWords(doing, 'name', name);
+        if (points) paintWords(doing, 'points', `+${points}`);
+      }
+    }
+    if (rider.score !== shownScore) {
+      shownScore = rider.score;
+      total.replaceChildren();
+      paintWords(total, 'total', `Score ${rider.score.toLocaleString('en-US')}`);
+      addDrips(total);
+    }
   };
 }
 
