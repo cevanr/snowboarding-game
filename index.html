@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Snowboarding Game</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #d8efff; }
@@ -38,11 +38,11 @@
   #tricks .fading { opacity: 0; }
   #score {
     position: fixed; left: 24px; top: 16px; pointer-events: none;
-    --paint: #1d3f8f; font-size: 46px; transform: rotate(-2deg);
+    --paint: #1d3f8f; font-size: min(46px, 9vw, 11vh); transform: rotate(-2deg);
   }
   #finish {
     position: fixed; left: 50%; top: 14%; pointer-events: none; text-align: center;
-    --paint: #d4262c; font-size: 84px; opacity: 0;
+    --paint: #d4262c; font-size: min(84px, 13vw, 18vh); opacity: 0;
     transform: translateX(-50%) rotate(-3deg) scale(1.5); transition: opacity 0.25s, transform 0.25s;
   }
   #finish.shown { opacity: 1; transform: translateX(-50%) rotate(-3deg); }
@@ -54,6 +54,45 @@
   }
   #restart.shown { visibility: visible; }
   #restart b { display: block; height: 14px; border-radius: 7px; background: var(--paint); transform-origin: left; }
+
+  /* Touch controls: only shown on touch screens. */
+  #touch { display: none; }
+  body.touch { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .touch #touch { display: block; }
+  #touch .zone { position: fixed; top: 0; bottom: 0; width: 50%; touch-action: none; }
+  #touch .left { left: 0; }
+  #touch .right { right: 0; }
+  #touch .round {
+    position: fixed; display: grid; place-items: center; border-radius: 50%; box-sizing: border-box;
+    border: 3px solid rgba(255, 255, 255, 0.85); background: rgba(29, 63, 143, 0.38); color: #fff;
+    font: 24px 'Painted', 'Marker Felt', cursive; pointer-events: none;
+  }
+  #touch .pressed { background: rgba(212, 38, 44, 0.65); }
+  #stick { width: 132px; height: 132px; left: calc(22px + env(safe-area-inset-left)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+  #knob { width: 58px; height: 58px; border-radius: 50%; background: rgba(255, 255, 255, 0.9); }
+  #jump { width: 112px; height: 112px; right: calc(26px + env(safe-area-inset-right)); bottom: calc(30px + env(safe-area-inset-bottom)); }
+  #touch #again {
+    width: 76px; height: 76px; right: calc(16px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top));
+    font-size: 15px; pointer-events: auto; touch-action: none;
+  }
+  .touch .paint { font-size: min(34px, 6.4vw, 7.5vh); }
+  .touch #score { font-size: min(46px, 9vw, 11vh); left: calc(18px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); }
+  .touch #finish { font-size: min(84px, 13vw, 18vh); }
+  .touch #restart { bottom: auto; top: 52%; }
+  .touch #tricks { left: calc(176px + env(safe-area-inset-left)); gap: 6px; }  /* next to the stick */
+  /* Small screens get finer paint, so small letters stay readable. */
+  @media (max-width: 700px), (max-height: 500px) {
+    .paint {
+      filter: url(#rough-small);
+      text-shadow: 2px 0 #fff, -2px 0 #fff, 0 2px #fff, 0 -2px #fff, 1px 1px #fff, -1px 1px #fff, 1px -1px #fff, -1px -1px #fff;
+    }
+    .paint .letter { margin-right: 0.03em; }
+    #finish .hint { font-size: 0.42em; }
+  }
+  @media (orientation: portrait) {
+    .touch #tricks { left: 18px; bottom: calc(176px + env(safe-area-inset-bottom)); }  /* above the stick */
+    .touch #finish { top: 20%; }
+  }
 </style>
 </head>
 <body>
@@ -61,11 +100,22 @@
 <div id="score" class="paint"></div>
 <div id="tricks"><div class="paint doing"></div></div>
 <div id="finish" class="paint"></div>
-<div id="restart" class="paint">Keep holding R to restart<b></b></div>
+<div id="restart" class="paint"><span>Keep holding R to restart</span><b></b></div>
+<div id="touch">
+  <div class="zone left"></div>
+  <div class="zone right"></div>
+  <div id="stick" class="round"><div id="knob"></div></div>
+  <div id="jump" class="round">Jump</div>
+  <div id="again" class="round">Restart</div>
+</div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <filter id="rough" x="-10%" y="-30%" width="120%" height="190%">
     <feTurbulence type="fractalNoise" baseFrequency="0.045 0.09" numOctaves="3" seed="4" result="noise"/>
     <feDisplacementMap in="SourceGraphic" in2="noise" scale="4.5" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="rough-small" x="-10%" y="-30%" width="120%" height="190%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.08 0.14" numOctaves="2" seed="4" result="noise"/>
+    <feDisplacementMap in="SourceGraphic" in2="noise" scale="2" xChannelSelector="R" yChannelSelector="G"/>
   </filter>
 </svg>
 
@@ -240,6 +290,85 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => { keys[event.code] = false; });
 window.addEventListener('blur', () => { for (const code in keys) keys[code] = false; });
+
+// ---------- Touch screens ----------
+// The touch controls press the same keys as a keyboard, so everything else just works.
+const usingTouch = () => document.body.classList.contains('touch');
+
+function setUpTouch() {
+  const find = (id) => document.getElementById(id);
+  const stick = find('stick'), knob = find('knob'), jumpButton = find('jump'), again = find('again');
+  const left = document.querySelector('#touch .left'), right = document.querySelector('#touch .right');
+
+  const turnOn = () => {
+    document.body.classList.add('touch');
+    find('restart').querySelector('span').textContent = 'Keep holding to restart';
+  };
+  if (window.matchMedia('(pointer: coarse)').matches) turnOn();
+  window.addEventListener('touchstart', turnOn, { once: true, passive: true });
+  window.addEventListener('contextmenu', (event) => { if (usingTouch()) event.preventDefault(); });
+
+  // Runs press, move and release for one finger at a time on one part of the screen.
+  const track = (area, press, move, release) => {
+    let finger = null;
+    area.addEventListener('pointerdown', (event) => {
+      if (finger !== null) return;
+      finger = event.pointerId;
+      event.preventDefault();
+      press(event);
+    });
+    area.addEventListener('pointermove', (event) => { if (event.pointerId === finger) move(event); });
+    const lift = (event) => {
+      if (event.pointerId !== finger) return;
+      finger = null;
+      release();
+    };
+    area.addEventListener('pointerup', lift);
+    area.addEventListener('pointercancel', lift);
+  };
+
+  // The stick: put your thumb anywhere on the left side and push the way you want.
+  const REACH = 46;
+  let startX = 0, startY = 0;
+  const pushStick = (x, y) => {
+    const far = Math.hypot(x, y), shrink = far > REACH ? REACH / far : 1;
+    x *= shrink / REACH;
+    y *= shrink / REACH;
+    knob.style.transform = `translate(${x * REACH}px, ${y * REACH}px)`;
+    keys.KeyA = x < -0.38;
+    keys.KeyD = x > 0.38;
+    keys.KeyW = y < -0.5;
+    keys.KeyS = y > 0.5;
+  };
+  track(left, (event) => {
+    startX = event.clientX;
+    startY = event.clientY;
+    Object.assign(stick.style, { left: `${startX - 66}px`, top: `${startY - 66}px`, bottom: 'auto' });
+  }, (event) => pushStick(event.clientX - startX, event.clientY - startY), () => {
+    pushStick(0, 0);
+    Object.assign(stick.style, { left: '', top: '', bottom: '' });
+  });
+
+  // Tap anywhere on the right side to jump. Even the quickest tap counts.
+  let letGo = 0;
+  track(right, () => {
+    clearTimeout(letGo);
+    keys.Space = false;
+    requestAnimationFrame(() => { keys.Space = true; });
+    jumpButton.classList.add('pressed');
+  }, () => {}, () => {
+    letGo = setTimeout(() => { keys.Space = false; }, 100);
+    jumpButton.classList.remove('pressed');
+  });
+
+  track(again, () => {
+    keys.KeyR = true;
+    again.classList.add('pressed');
+  }, () => {}, () => {
+    keys.KeyR = false;
+    again.classList.remove('pressed');
+  });
+}
 
 // ---------- How the rider moves ----------
 const STEP = 1 / 120;        // the movement is worked out 120 times a second
@@ -1484,7 +1613,7 @@ function paintWords(parent, className, words) {
     const letter = document.createElement('span');
     letter.className = 'letter';
     letter.textContent = character;
-    letter.style.transform = `translateY(${(random() - 0.5) * 8}px) rotate(${(random() - 0.5) * 15}deg) scale(${0.94 + random() * 0.2})`;
+    letter.style.transform = `translateY(${(random() - 0.5) * 0.2}em) rotate(${(random() - 0.5) * 15}deg) scale(${0.94 + random() * 0.2})`;
     part.append(letter);
   }
   parent.append(part);
@@ -1556,7 +1685,7 @@ function makeTrickLabels() {
     if (rider.finished && !finish.hasChildNodes()) {
       paintWords(finish, '', 'Finish!');
       paintWords(finish, 'final', `Final score ${rider.score.toLocaleString('en-US')}`);
-      paintWords(finish, 'hint', 'Hold R to ride again');
+      paintWords(finish, 'hint', usingTouch() ? 'Hold restart to ride again' : 'Hold R to ride again');
       addDrips(finish);
     }
     // Hide the message if you ride back up the hill.
@@ -1598,8 +1727,9 @@ function makeRestartKey(restart) {
 
 // ---------- Start ----------
 function start(THREE) {
+  setUpTouch();
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, usingTouch() ? 1.5 : 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.appendChild(renderer.domElement);
@@ -1616,7 +1746,8 @@ function start(THREE) {
 
   // Real shadows, only worked out near the rider to keep the game fast.
   sunlight.castShadow = true;
-  sunlight.shadow.mapSize.set(4096, 4096);
+  const sharpness = usingTouch() ? 2048 : 4096;  // easier on phones
+  sunlight.shadow.mapSize.set(sharpness, sharpness);
   Object.assign(sunlight.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 1, far: 420 });
   sunlight.shadow.bias = -0.0004;
   sunlight.shadow.normalBias = 0.05;
@@ -1667,6 +1798,9 @@ function start(THREE) {
 
   function resize() {
     camera.aspect = window.innerWidth / window.innerHeight;
+    // Tall, narrow screens need a wider view, or you can't see the sides of the street.
+    const wide = 2 * Math.atan(Math.tan(25 * Math.PI / 180) / camera.aspect) * 180 / Math.PI;
+    camera.fov = Math.min(85, Math.max(65, wide));
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   }

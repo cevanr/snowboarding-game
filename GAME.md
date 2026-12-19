@@ -42,6 +42,12 @@ It should feel similar to the game CORK7. The best parts to borrow are:
 | J / L | - | Two different grabs |
 | R (hold 2 seconds) | Restart | Restart |
 
+On a touch screen:
+
+- Left thumb: a stick that does the same as WASD
+- Right thumb: tap to jump
+- Restart button: hold for 2 seconds
+
 ## Look
 
 - Camera follows from behind the rider in 3D
