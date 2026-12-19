@@ -1046,13 +1046,14 @@ function addRider(THREE, scene) {
 // The weather goes through this list in order, then starts again. It only changes how
 // things look, not how you ride. fog is how far away things start to fade and where they
 // vanish, in metres. snow is how much is falling (0 to 1), and wind blows it sideways.
+// grey is how much the clouds hide the colours of the sky.
 const WEATHER = [
-  { name: 'clear',    top: '#4a86bf', horizon: '#d9e6f0', fog: [70, 520], sun: 2.4, light: 1.9, clouds: 0.5,  snow: 0,    wind: 0,  glow: 0.55 },
-  { name: 'cloudy',   top: '#8796a6', horizon: '#ccd4dc', fog: [60, 420], sun: 0.8, light: 2.6, clouds: 0.8,  snow: 0,    wind: 1,  glow: 0.75 },
-  { name: 'snow',     top: '#95a2af', horizon: '#d0d8e0', fog: [35, 300], sun: 0.5, light: 2.75, clouds: 0.5,  snow: 0.4,  wind: 2,  glow: 0.9 },
-  { name: 'blizzard', top: '#a3adb8', horizon: '#c3ccd5', fog: [4, 135], sun: 0.2, light: 2.9, clouds: 0,    snow: 1,    wind: 13, glow: 1.15 },
-  { name: 'snow',     top: '#95a2af', horizon: '#d0d8e0', fog: [35, 300], sun: 0.6, light: 2.7, clouds: 0.5,  snow: 0.35, wind: 3,  glow: 0.9 },
-  { name: 'fog',      top: '#bcc6cf', horizon: '#d3dae0', fog: [8, 190],  sun: 0.5, light: 2.85, clouds: 0.1,  snow: 0,    wind: 0,  glow: 0.95 },
+  { name: 'clear',    grey: 0, top: '#4a86bf', horizon: '#d9e6f0', fog: [70, 520], sun: 2.4, light: 1.9, clouds: 0.5,  snow: 0,    wind: 0,  glow: 0.55 },
+  { name: 'cloudy',   grey: 0.85, top: '#8796a6', horizon: '#ccd4dc', fog: [60, 420], sun: 0.8, light: 2.6, clouds: 0.8,  snow: 0,    wind: 1,  glow: 0.75 },
+  { name: 'snow',     grey: 0.95, top: '#95a2af', horizon: '#d0d8e0', fog: [35, 300], sun: 0.5, light: 2.75, clouds: 0.5,  snow: 0.4,  wind: 2,  glow: 0.9 },
+  { name: 'blizzard', grey: 1, top: '#a3adb8', horizon: '#c3ccd5', fog: [4, 135], sun: 0.2, light: 2.9, clouds: 0,    snow: 1,    wind: 13, glow: 1.15 },
+  { name: 'snow',     grey: 0.95, top: '#95a2af', horizon: '#d0d8e0', fog: [35, 300], sun: 0.6, light: 2.7, clouds: 0.5,  snow: 0.35, wind: 3,  glow: 0.9 },
+  { name: 'fog',      grey: 1, top: '#bcc6cf', horizon: '#d3dae0', fog: [8, 190],  sun: 0.5, light: 2.85, clouds: 0.1,  snow: 0,    wind: 0,  glow: 0.95 },
 ];
 const WEATHER_STAYS = 14;    // seconds each kind of weather lasts
 const WEATHER_CHANGES = 8;   // seconds it takes to turn into the next one
@@ -1066,6 +1067,57 @@ function weatherAt(time) {
     next: WEATHER[(i + 1) % WEATHER.length],
     change: smooth(WEATHER_STAYS, each, time % each),
   };
+}
+
+// ---------- Day to night ----------
+// The light changes as you ride down the hill. at is how far through the run you are, from
+// 0 at the top to 1 at the finish. tint colours the bad weather so storms get dark too,
+// and lamps is how strongly the town and course lights shine.
+const DAYLIGHT = [
+  { at: 0.22, top: '#4a86bf', horizon: '#d9e6f0', tint: '#ffffff', sunColor: '#ffedd0', sun: 1,    light: 1,    sky: '#d3e4f5', ground: '#b4c4d8', lamps: 0,    stars: 0 },
+  { at: 0.5,  top: '#5a6aa8', horizon: '#f5ae7c', tint: '#dcb7a6', sunColor: '#ff9a58', sun: 0.85, light: 0.74, sky: '#e6c3c6', ground: '#b09ab0', lamps: 0.45, stars: 0 },
+  { at: 0.68, top: '#283264', horizon: '#8d6c92', tint: '#706a8c', sunColor: '#b987b8', sun: 0.25, light: 0.5,  sky: '#9c97cc', ground: '#6d6a94', lamps: 0.9,  stars: 0.3 },
+  { at: 0.86, top: '#0a1230', horizon: '#263459', tint: '#333e5e', sunColor: '#9db8ff', sun: 0.24, light: 0.36, sky: '#7f97d6', ground: '#4b5b8c', lamps: 1,    stars: 1 },
+];
+function daylightAt(progress) {
+  let i = 0;
+  while (i < DAYLIGHT.length - 2 && progress > DAYLIGHT[i + 1].at) i++;
+  const now = DAYLIGHT[i], next = DAYLIGHT[i + 1];
+  return { now, next, change: smooth(now.at, next.at, progress) };
+}
+
+// Things that light up at night: { material, strength }.
+const litAtNight = [];
+const lampPower = { value: 0 };  // how bright the pools of light on the snow are
+
+// Lamps stand on alternating sides of the street, and floodlights stand beside every jump
+// and rail so you can always see what's coming.
+const LAMPS = [];
+for (let z = 60, i = 0; z > -COURSE_LENGTH - 250; z -= 13, i++) LAMPS.push({ z, offset: i % 2 ? 20.6 : -20.6 });
+const FLOODLIGHTS = COURSE.flatMap((item) => {
+  const { z } = spotOn(item, item.length / 2, 0);
+  return item.side > 3 ? [{ z, offset: 20.9 }] : item.side < -3 ? [{ z, offset: -20.9 }]
+    : [{ z, offset: -20.9 }, { z, offset: 20.9 }];
+});
+
+// How much lamp light lands on a spot on the snow, from 0 to about 1.
+function lampLightAt(x, z) {
+  let light = 0;
+  const pool = (px, pz, size, strength) => {
+    const far = ((x - px) ** 2 + (z - pz) ** 2) / (size * size);
+    if (far < 6) light += strength * Math.exp(-far);
+  };
+  const nearest = Math.round((60 - z) / 13);
+  for (let i = Math.max(0, nearest - 1); i <= Math.min(LAMPS.length - 1, nearest + 1); i++) {
+    const lamp = LAMPS[i];
+    pool(offsetToX(Math.sign(lamp.offset) * 18, lamp.z), lamp.z, 8, 0.75);
+  }
+  for (const item of COURSE) {
+    const spot = spotOn(item, item.length * 0.4, 0);
+    pool(spot.x, spot.z, item.type === 'jump' ? 15 : 12, 0.5);
+  }
+  pool(streetX(-COURSE_LENGTH), -COURSE_LENGTH, 18, 0.6);
+  return Math.min(1.1, light);
 }
 
 // Snowflakes in a box that follows the camera. One that leaves on one side comes back on
@@ -1085,6 +1137,7 @@ function addSnowfall(THREE, scene) {
     drift: { value: new THREE.Vector3() },  // how far the snow has fallen and blown so far
     pixels: { value: 1 },                   // the height of the screen
     strength: { value: 0 },
+    shade: { value: 1 },                    // snowflakes are darker at night
   };
   const flakes = new THREE.Points(geometry, new THREE.ShaderMaterial({
     uniforms, transparent: true, depthWrite: false,
@@ -1105,16 +1158,18 @@ function addSnowfall(THREE, scene) {
       }`,
     fragmentShader: `
       uniform float strength;
+      uniform float shade;
       varying float vFade;
       void main() {
         float dot = smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5));
-        gl_FragColor = vec4(1.0, 1.0, 1.0, dot * vFade * strength);
+        gl_FragColor = vec4(vec3(shade), dot * vFade * strength);
       }`,
   }));
   flakes.frustumCulled = false;
   scene.add(flakes);
 
-  return function showSnowfall(amount, wind, dt, pixels) {
+  return function showSnowfall(amount, wind, dt, pixels, shade) {
+    uniforms.shade.value = shade;
     flakes.visible = amount > 0.01;
     geometry.setDrawRange(0, Math.round(COUNT * amount));
     uniforms.strength.value = Math.min(1, amount * 4) * 0.95;
@@ -1126,38 +1181,102 @@ function addSnowfall(THREE, scene) {
   };
 }
 
-// Blends the sky, fog, light and snowfall from one kind of weather to the next.
+// Blends the weather and the time of day together.
 function makeWeather(THREE, { scene, sky, sunlight, skylight }) {
   const showSnowfall = addSnowfall(THREE, scene);
-  const { top, sun, clouds } = sky.userData;
-  const colors = new Map(WEATHER.map((kind) => [kind, {
-    top: new THREE.Color(kind.top), horizon: new THREE.Color(kind.horizon),
-  }]));
-  const cloudWhite = new THREE.Color('#ffffff'), cloudGrey = new THREE.Color('#b4bec8');
-  let time = 0;
+  const { top, sun, moon, stars, clouds } = sky.userData;
 
-  return function showWeather(dt, pixels) {
-    time += dt;
-    const { now, next, change } = weatherAt(time);
-    const mix = (pick) => pick(now) + (pick(next) - pick(now)) * change;
-    top.lerpColors(colors.get(now).top, colors.get(next).top, change);
-    scene.fog.color.lerpColors(colors.get(now).horizon, colors.get(next).horizon, change);
-    scene.fog.near = mix((kind) => kind.fog[0]);
-    scene.fog.far = mix((kind) => kind.fog[1]);
+  // A soft light that follows you at night, like the glow of the town, so you can see.
+  const nearLight = new THREE.PointLight('#ffd9a8', 0, 45, 1.3);
+  scene.add(nearLight);
 
-    const sunny = mix((kind) => kind.sun);
-    sunlight.intensity = sunny;
-    skylight.intensity = mix((kind) => kind.light);
-    sun.material.opacity = Math.max(0, Math.min(1, (sunny - 0.4) / 1.6));
-    for (const cloud of clouds) {
-      cloud.material.opacity = mix((kind) => kind.clouds);
-      cloud.material.color.lerpColors(cloudGrey, cloudWhite, Math.min(1, sunny / 2));
+  // Turn every colour in the lists into something that can be blended.
+  const paints = new Map();
+  for (const kind of [...WEATHER, ...DAYLIGHT]) {
+    for (const name in kind) {
+      if (typeof kind[name] === 'string' && kind[name][0] === '#') paints.set(kind[name], new THREE.Color(kind[name]));
     }
-    for (const wall of litWalls) wall.emissiveIntensity = mix((kind) => kind.glow);
+  }
+  const blend = (target, { now, next, change }, name) =>
+    target.lerpColors(paints.get(now[name]), paints.get(next[name]), change);
+  const cloudWhite = new THREE.Color('#ffffff'), cloudGrey = new THREE.Color('#b4bec8');
+  const tint = new THREE.Color(), stormy = new THREE.Color(), glow = new THREE.Color();
+  let time = 0, progress = 0;
+
+  return function showWeather(dt, pixels, rider) {
+    time += dt;
+    // Restarting brings the daylight back over a couple of seconds instead of all at once.
+    progress = ease(progress, Math.max(0, Math.min(1, -rider.z / COURSE_LENGTH)), 1.5, dt);
+    const weather = weatherAt(time), day = daylightAt(progress);
+    const from = (blendOf, pick) => pick(blendOf.now) + (pick(blendOf.next) - pick(blendOf.now)) * blendOf.change;
+
+    // The sky shows the time of day, and the clouds cover it up with a tinted grey.
+    const grey = from(weather, (kind) => kind.grey);
+    blend(tint, day, 'tint');
+    for (const [target, name] of [[top, 'top'], [scene.fog.color, 'horizon']]) {
+      blend(stormy, weather, name).multiply(tint);
+      blend(target, day, name).lerp(stormy, grey);
+    }
+    scene.fog.near = from(weather, (kind) => kind.fog[0]);
+    scene.fog.far = from(weather, (kind) => kind.fog[1]);
+
+    const sunny = from(weather, (kind) => kind.sun), brightness = from(day, (part) => part.light);
+    blend(sunlight.color, day, 'sunColor');
+    sunlight.intensity = sunny * from(day, (part) => part.sun);
+    blend(skylight.color, day, 'sky');
+    blend(skylight.groundColor, day, 'ground');
+    skylight.intensity = from(weather, (kind) => kind.light) * brightness;
+
+    // The sun goes down behind the town, and the moon and stars come out.
+    const clearness = Math.max(0, Math.min(1, (sunny - 0.4) / 1.6));
+    const night = from(day, (part) => part.stars);
+    sun.position.y = 95 - 190 * smooth(0.2, 0.72, progress);
+    blend(sun.material.color, day, 'sunColor').lerp(cloudWhite, 1 - smooth(0.2, 0.5, progress));
+    sun.material.opacity = clearness * (1 - smooth(0.6, 0.72, progress));
+    moon.position.y = 60 + 70 * night;
+    moon.material.opacity = clearness * night;
+    stars.material.opacity = (1 - grey) * night;
+    glow.copy(tint).lerp(cloudWhite, 0.15);
+    for (const cloud of clouds) {
+      cloud.material.opacity = from(weather, (kind) => kind.clouds);
+      cloud.material.color.lerpColors(cloudGrey, cloudWhite, Math.min(1, sunny / 2)).multiply(glow);
+    }
+
+    // Switch on the town.
+    const lamps = from(day, (part) => part.lamps);
+    lampPower.value = lamps;
+    for (const wall of litWalls) wall.emissiveIntensity = from(weather, (kind) => kind.glow) + lamps * 0.35;
+    for (const { material, strength, fades } of litAtNight) {
+      if (fades) material.opacity = strength * lamps;
+      else material.emissiveIntensity = strength * lamps;
+    }
+    nearLight.intensity = 26 * lamps;
+    nearLight.position.set(rider.x, rider.y + 6, rider.z + 2);
 
     const gust = 0.75 + 0.25 * Math.sin(time * 0.9) + 0.2 * Math.sin(time * 2.3);
-    showSnowfall(mix((kind) => kind.snow), mix((kind) => kind.wind) * gust, dt, pixels);
+    showSnowfall(from(weather, (kind) => kind.snow), from(weather, (kind) => kind.wind) * gust, dt, pixels, 0.45 + 0.55 * brightness);
   };
+}
+
+// Soft glowing dots, such as the halos around the lamps at night.
+function addHalos(THREE, scene, spots, size, strength) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const paint = canvas.getContext('2d');
+  const blur = paint.createRadialGradient(32, 32, 0, 32, 32, 32);
+  blur.addColorStop(0, 'rgba(255,225,165,1)');
+  blur.addColorStop(0.25, 'rgba(255,200,120,0.4)');
+  blur.addColorStop(1, 'rgba(255,190,110,0)');
+  paint.fillStyle = blur;
+  paint.fillRect(0, 0, 64, 64);
+  const material = new THREE.PointsMaterial({
+    map: new THREE.CanvasTexture(canvas), size, transparent: true, opacity: 0,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const halos = new THREE.Points(new THREE.BufferGeometry().setFromPoints(spots), material);
+  halos.frustumCulled = false;
+  scene.add(halos);
+  litAtNight.push({ material, strength, fades: true });
 }
 
 // ---------- Scenery ----------
@@ -1235,7 +1354,27 @@ function addSky(THREE, scene) {
     }
   }
 
-  sky.userData = { top, sun, clouds };  // the weather changes these
+  const moon = softSprite(softDot([
+    [0, 'rgba(240,245,255,1)'], [0.22, 'rgba(232,240,255,1)'], [0.27, 'rgba(190,210,255,0.28)'], [1, 'rgba(170,195,255,0)'],
+  ]), 0);
+  moon.position.set(300, 120, -680);
+  moon.scale.setScalar(150);
+  sky.add(moon);
+
+  const starSpots = [];
+  for (let i = 0; i < 900; i++) {
+    const angle = random() * Math.PI * 2, height = -0.1 + random() * 1.2;
+    starSpots.push(new THREE.Vector3(
+      Math.sin(angle) * Math.cos(height), Math.sin(height), -Math.cos(angle) * Math.cos(height)
+    ).multiplyScalar(850));
+  }
+  const stars = new THREE.Points(
+    new THREE.BufferGeometry().setFromPoints(starSpots),
+    new THREE.PointsMaterial({ color: '#e8eeff', size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false })
+  );
+  sky.add(stars);
+
+  sky.userData = { top, sun, moon, stars, clouds };  // the weather changes these
   scene.add(sky);
   return sky;
 }
@@ -1247,6 +1386,12 @@ function addCourse(THREE, scene) {
     new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const lipPaint = solid('#c4472f'), steel = solid('#59616c', 0.35, 0.3), red = solid('#b23a55', 0.35, 0.25);
   const concrete = solid('#8d8f92', 0.9), stairs = solid('#a3a5a8', 0.9);
+  // The floodlights make the course stand out at night.
+  for (const [material, strength] of [[snow, 0.3], [lipPaint, 0.8], [red, 0.6], [steel, 0.4], [concrete, 0.25], [stairs, 0.2]]) {
+    material.emissive.copy(material.color).multiply(new THREE.Color('#ffe0b8'));
+    material.emissiveIntensity = 0;
+    litAtNight.push({ material, strength });
+  }
   const add = (shape, material) => {
     const mesh = new THREE.Mesh(shape, material);
     mesh.castShadow = mesh.receiveShadow = true;
@@ -1439,7 +1584,7 @@ function addSnow(THREE, scene) {
   const offsets = [...across.slice(1).map((offset) => -offset).reverse(), ...across];
   const top = 100, rows = (COURSE_LENGTH + 550) / 2;
 
-  const spots = [], pictureSpots = [], colors = [], triangles = [];
+  const spots = [], pictureSpots = [], colors = [], lampLight = [], triangles = [];
   const streetColor = new THREE.Color('#d3dae1'), snowColor = new THREE.Color('#f3f7fb');
   const color = new THREE.Color();
   for (let row = 0; row <= rows; row++) {
@@ -1450,6 +1595,7 @@ function addSnow(THREE, scene) {
       pictureSpots.push(x / 24, z / 24);
       color.copy(streetColor).lerp(snowColor, smooth(13.5, 16.5, Math.abs(offset)));
       colors.push(color.r, color.g, color.b);
+      lampLight.push(lampLightAt(x, z));
       if (row < rows && i < offsets.length - 1) {
         const a = row * offsets.length + i, b = a + offsets.length;
         triangles.push(a, a + 1, b, b, a + 1, b + 1);
@@ -1460,12 +1606,22 @@ function addSnow(THREE, scene) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(spots, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(pictureSpots, 2));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('lampLight', new THREE.Float32BufferAttribute(lampLight, 1));
   geometry.setIndex(triangles);
   geometry.computeVertexNormals();
 
   const snow = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({
     vertexColors: true, side: THREE.DoubleSide, map: makeSnowLines(THREE),
   }));
+  // Adds warm pools of lamp light to the snow, which costs much less than real lights.
+  snow.material.onBeforeCompile = (shader) => {
+    shader.uniforms.lampPower = lampPower;
+    shader.vertexShader = `attribute float lampLight;\nvarying float vLampLight;\n${shader.vertexShader}`
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLampLight = lampLight;');
+    shader.fragmentShader = `uniform float lampPower;\nvarying float vLampLight;\n${shader.fragmentShader}`
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.95, 0.66, 0.38) * vLampLight * lampPower * 0.75;`);
+  };
   snow.receiveShadow = true;
   scene.add(snow);
 }
@@ -1690,9 +1846,10 @@ function addTown(THREE, scene) {
   // ----- Street lamps and parked cars -----
   const lamps = [], cars = [], carColors = [];
   const carPaints = ['#a8322d', '#2f4f74', '#3b3f45', '#c9ccd0', '#46684f', '#c08a35'];
-  for (let z = 60, i = 0; z > -COURSE_LENGTH - 250; z -= 13, i++) {
-    const sign = i % 2 ? 1 : -1;
-    lamps.push(facingStreet(sign * 20.6, z, baseHeight(offsetToX(sign * 20.6, z), z)));
+  const standing = (offset, z) => facingStreet(offset, z, baseHeight(offsetToX(offset, z), z));
+  for (const { z, offset } of LAMPS) {
+    const sign = Math.sign(offset);
+    lamps.push(standing(offset, z));
     if (random() < 0.6) {
       cars.push(alongStreet(-sign * 18.4, z + random() * 4, -0.05));
       carColors.push(new THREE.Color(carPaints[Math.floor(random() * carPaints.length)]));
@@ -1705,6 +1862,19 @@ function addTown(THREE, scene) {
     { shape: block(0.34, 0.46, 0.34, 0, 4.98, 1.4), material: lampGlow },
     { shape: block(0.5, 0.12, 0.5, 0, 5.28, 1.4), material: snow },
   ], lamps);
+  addHalos(THREE, scene, lamps.map((place) => new THREE.Vector3(0, 4.95, 1.4).applyMatrix4(place)), 5, 0.8);
+
+  // ----- Tall floodlights beside the jumps and rails -----
+  const floods = FLOODLIGHTS.map(({ offset, z }) => standing(offset, z));
+  const floodParts = [
+    { shape: new THREE.CylinderGeometry(0.1, 0.15, 10.5, 8).translate(0, 4.9, 0), material: dark },
+    { shape: block(1.9, 0.12, 0.12, 0, 10, 0.1), material: dark },
+  ];
+  const floodGlow = new THREE.MeshLambertMaterial({ color: '#c9ced4', emissive: '#fff1d6', emissiveIntensity: 0 });
+  litAtNight.push({ material: floodGlow, strength: 1.2 });
+  for (const x of [-0.6, 0.6]) floodParts.push({ shape: block(0.75, 0.55, 0.25, x, 10, 0.3, 0, 0.5), material: floodGlow });
+  addCopies(THREE, scene, floodParts, floods);
+  addHalos(THREE, scene, floods.map((place) => new THREE.Vector3(0, 9.95, 0.6).applyMatrix4(place)), 8, 0.9);
 
   const carParts = [
     { shape: block(1.8, 0.62, 4.2, 0, 0.66, 0), material: paint('#ffffff'), tinted: true },
@@ -1738,6 +1908,7 @@ function addTown(THREE, scene) {
   addCopies(THREE, scene, [
     { shape: new THREE.SphereGeometry(0.13, 8, 6), material: new THREE.MeshBasicMaterial({ color: '#ffd27a' }) },
   ], bulbs);
+  addHalos(THREE, scene, bulbs.map((place) => new THREE.Vector3().setFromMatrixPosition(place)), 1.5, 0.7);
 
   return treeSpots;
 }
@@ -2071,7 +2242,7 @@ function start(THREE) {
     followRider(view, dt);
     moveSunlight(view);
     showTricks(rider);
-    showWeather(dt, renderer.domElement.height);
+    showWeather(dt, renderer.domElement.height, view);
 
     sky.position.copy(camera.position);  // the sky always stays far away
     renderer.render(scene, camera);

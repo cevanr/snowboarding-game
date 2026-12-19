@@ -54,7 +54,7 @@ On a touch screen:
 - Camera follows from behind the rider in 3D
 - A little cartoony, but leaning more realistic: softer colors and real shadows
 - The weather changes as you play: clear, cloudy, snow, blizzard, snow, fog, then clear again
-- The light changes gradually during the run: day, then sunset, then night with park lights
+- The light changes gradually during the run: day, then sunset, then night with the moon, stars, street lamps and floodlights
 
 ## Tech
 
