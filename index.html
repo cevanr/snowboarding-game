@@ -676,7 +676,7 @@ function setUpTouch() {
     requestAnimationFrame(() => { keys.Space = true; });
     jumpButton.classList.add('pressed');
   }, () => {}, () => {
-    letGo = setTimeout(() => { keys.Space = false; }, 100);
+    letGo = setTimeout(() => { keys.Space = false; }, 50);  // short, so a tap stays a tap
     jumpButton.classList.remove('pressed');
   });
 
@@ -700,7 +700,9 @@ const DRAG = 0.0175;         // air slowing you down (top speed is about 20 m/s,
 const BRAKE = 14;            // how hard S slows you down
 const TURN_SPEED = 1.9;      // how quickly A and D turn you
 const GRAVITY = 14;          // how fast you fall
-const POP = 6;               // how hard Space jumps
+const POP = 3.4;             // a tap of Space: a small pop
+const LIFT = 32;             // holding Space keeps pushing you up this hard...
+const LIFT_FROM = 0.1, LIFT_UNTIL = 0.3;  // ...between these times after take-off, in seconds
 const RAIL_HOP = 4;          // a smaller hop from the little ramp in front of a rail
 const FLIP_SPEED = 9.5;      // how fast flips turn (one full flip takes a bit under a second)
 const SPIN_SPEED = 8;        // how fast spins turn (a full 360 takes about 0.9 seconds)
@@ -724,6 +726,7 @@ function makeRider() {
     backwards: false, look: 0,
     climb: 0,                // how fast you're going up (+) or down (-)
     jumpHeld: false,         // so holding Space only jumps once
+    lift: LIFT_UNTIL,        // seconds since a Space jump, while Space is still held
     jumpWait: 0,             // remembers a Space press from just before landing
     flip: 0,                 // how far you've flipped: + is forward, - is backward
     flipRate: 0,             // how fast the flip is turning right now
@@ -781,6 +784,11 @@ function moveRider(rider, keys, dt) {
 
   if (rider.mode !== 'air') Object.assign(rider, { ready: {}, grab: '', grabHeld: 0, bestGrab: '', bestGrabHeld: 0 });
   if (rider.mode === 'snow') rider.hopped = rider.offRail = false;
+  if (rider.mode !== 'air' || !keys.Space) rider.lift = LIFT_UNTIL;  // letting go ends the push
+  if (rider.lift < LIFT_UNTIL) {
+    rider.lift += dt;
+    if (rider.lift > LIFT_FROM) rider.climb += LIFT * dt;
+  }
   if (rider.mode === 'snow' || rider.mode === 'crash') rider.chain = 0;
   const beforeX = rider.x, beforeY = rider.y, beforeZ = rider.z;
   const grabRope = keys.KeyE && !rider.towHeld;
@@ -879,7 +887,9 @@ function changeSpeed(rider, push, friction, dt) {
   rider.speed -= Math.sign(rider.speed) * Math.min(Math.abs(rider.speed), friction * dt);
 }
 
-function jump(rider, pop = POP) {
+// higher is whether holding Space makes this jump bigger.
+function jump(rider, pop = POP, higher = true) {
+  rider.lift = higher ? 0 : LIFT_UNTIL;
   rider.hopped = true;
   rider.mode = 'air';
   rider.rail = null;
@@ -946,7 +956,7 @@ function rideSnow(rider, keys, dt) {
       const onLeadIn = RAMPS.some((ramp) => ramp.type === 'lead-in'
         && rampShape(ramp, alongOf(ramp, rider.x, rider.z), acrossOf(ramp, rider.x, rider.z)) > 0);
       if (onLeadIn) rider.climb = Math.min(rider.climb, slopeAlong(rider.x, rider.z, rider.heading) * rider.speed);
-      jump(rider, onLeadIn ? RAIL_HOP : POP);
+      jump(rider, onLeadIn ? RAIL_HOP : POP, !onLeadIn);
     }
   }
 }
