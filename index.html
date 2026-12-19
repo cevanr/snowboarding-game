@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snowboarding Game</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #d8efff; }
+  canvas { display: block; }
+  #message {
+    position: fixed; inset: 0; display: none; place-items: center;
+    padding: 24px; text-align: center; color: #17405f;
+    font: 600 20px/1.5 system-ui, sans-serif;
+  }
+</style>
+</head>
+<body>
+<div id="message"></div>
+
+<script type="module">
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
+
+function showMessage(text) {
+  const box = document.getElementById('message');
+  box.textContent = text;
+  box.style.display = 'grid';
+}
+
+// ---------- The mountain's shape ----------
+// The rider starts near z = 0 and travels toward negative z.
+const COURSE_LENGTH = 1200;  // metres from start to finish
+const SLOPE = 0.25;          // metres down for every metre forward
+const PARK_HALF_WIDTH = 22;  // the open, rideable part is this wide on each side
+
+// The height of the plain hill at any spot, without any jumps on it.
+function baseHeight(x, z) {
+  const rolls = Math.sin(z * 0.025) * 0.8;
+  const outside = Math.max(0, Math.abs(x) - PARK_HALF_WIDTH);
+  const bank = 14 * (1 - Math.exp(-outside * outside / 900));
+  const lumps = Math.min(1, outside / 10) * Math.sin(x * 0.21 + z * 0.05) * Math.cos(z * 0.13);
+  return z * SLOPE + rolls + bank + lumps;
+}
+
+// ---------- The course ----------
+// Move things around by changing these numbers (all in metres).
+// x is left (-) or right (+), and z is how far down the hill it starts.
+const COURSE = [
+  { type: 'jump', x: 0,  z: -110,  length: 11, width: 12, height: 2 },
+  { type: 'rail', x: 0,  z: -200,  length: 24, height: 0.8 },
+  { type: 'jump', x: 4,  z: -290,  length: 13, width: 12, height: 2.6 },
+  { type: 'rail', x: -7, z: -390,  length: 26, height: 0.8 },
+  { type: 'rail', x: 7,  z: -390,  length: 26, height: 1.1 },
+  { type: 'jump', x: 0,  z: -500,  length: 14, width: 14, height: 3 },
+  { type: 'rail', x: 4,  z: -620,  length: 30, height: 0.9 },
+  { type: 'jump', x: -5, z: -720,  length: 12, width: 12, height: 2.4 },
+  { type: 'jump', x: 0,  z: -900,  length: 15, width: 16, height: 3.4 },
+  { type: 'rail', x: 0,  z: -1040, length: 32, height: 1 },
+];
+const RAILS = COURSE.filter((item) => item.type === 'rail');
+
+// Every jump is a snow ramp, and every rail has a little ramp leading onto it.
+const RAMPS = COURSE.map((item) => item.type === 'jump'
+  ? { ...item, taper: 2 }
+  : { type: 'lead-in', x: item.x, z: item.z + 6, length: 6, width: 4, height: item.height, taper: 1 });
+
+// How much a ramp adds on top of the hill at this spot.
+function rampHeight(ramp, x, z) {
+  const along = (ramp.z - z) / ramp.length;  // 0 at the bottom, 1 at the lip
+  if (along < 0 || along > 1) return 0;
+  const inside = Math.min(1, (ramp.width / 2 - Math.abs(x - ramp.x)) / ramp.taper);
+  if (inside <= 0) return 0;
+  const curve = ramp.type === 'jump' ? along * along : along;  // jumps curve up, lead-ins are straight
+  return ramp.height * curve * inside;
+}
+
+// The height you actually ride on: the hill plus any ramp.
+function groundHeight(x, z) {
+  let extra = 0;
+  for (const ramp of RAMPS) extra = Math.max(extra, rampHeight(ramp, x, z));
+  return baseHeight(x, z) + extra;
+}
+
+// A rail is a straight line between its two ends.
+function railSlope(rail) {
+  const end = rail.z - rail.length;
+  return (baseHeight(rail.x, end) - baseHeight(rail.x, rail.z)) / rail.length;
+}
+function railTop(rail, z) {
+  return baseHeight(rail.x, rail.z) + rail.height + railSlope(rail) * (rail.z - z);
+}
+
+// Random numbers that come out the same every time, so the course never changes.
+function makeRandom(seed) {
+  return () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+}
+
+// ---------- Keyboard ----------
+const keys = {};
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Space') event.preventDefault();
+  if (!event.metaKey && !event.ctrlKey && !event.altKey) keys[event.code] = true;
+});
+window.addEventListener('keyup', (event) => { keys[event.code] = false; });
+window.addEventListener('blur', () => { for (const code in keys) keys[code] = false; });
+
+// ---------- How the rider moves ----------
+const STEP = 1 / 120;        // the movement is worked out 120 times a second
+const PUSH = 7.6;             // how hard the hill pulls you down
+const FRICTION = 0.6;       // snow rubbing on the board, which stops you if nothing pushes you
+const DRAG = 0.0175;         // air slowing you down (top speed is about 20 m/s, or 27 with W)
+const BRAKE = 14;            // how hard S slows you down
+const TURN_SPEED = 1.9;      // how quickly A and D turn you
+const GRAVITY = 14;          // how fast you fall
+const POP = 6;               // how hard Space jumps
+const FLIP_SPEED = 9;        // how fast flips turn (one full flip takes about 0.7 seconds)
+const SPIN_SPEED = 7.5;      // how fast spins turn (a full 360 takes about 0.9 seconds)
+const TAP_TIME = 0.2;        // a press shorter than this does exactly one flip
+const SAFE_TILT = 0.9;       // how far from upright you can land without crashing
+const CRASH_TIME = 1.7;      // seconds before you're riding again
+const TOP_EDGE = 40;         // you can ride back up the hill to a little above the start
+const BOTTOM_EDGE = -COURSE_LENGTH - 150;
+
+function makeRider() {
+  return {
+    mode: 'snow',            // 'snow', 'air', 'rail' or 'crash'
+    rail: null,              // the rail being ridden, if any
+    x: 0, y: groundHeight(0, 0), z: 0,
+    heading: 0,              // the way the board points: 0 is downhill, and it can go all the way around
+    turn: 0,
+    speed: 6,                // below 0 means you're sliding backwards
+    backwards: false, look: 0,
+    climb: 0,                // how fast you're going up (+) or down (-)
+    jumpHeld: false,         // so holding Space only jumps once
+    jumpWait: 0,             // remembers a Space press from just before landing
+    flip: 0,                 // how far you've flipped: + is forward, - is backward
+    flipWay: 0,              // 1 or -1 while a flip is turning, 0 when it isn't
+    flipGoal: 0,             // the next upright angle
+    flipHeld: 0,             // how long the flip key has been held
+    spin: 0,                 // how far you've spun in the air: + is right, - is left
+    spinRate: 0,
+    ready: {},               // which of WASD have been let go since take-off
+    crashTime: 0,            // time left before you get back up
+    fallen: 0, skid: 0, tuck: 0, squash: 0, pitch: -SLOPE, tilt: 0,  // only for looks
+  };
+}
+
+// Moves a value smoothly toward a target.
+function ease(value, target, rate, dt) {
+  return value + (target - value) * (1 - Math.exp(-rate * dt));
+}
+
+function moveRider(rider, keys, dt) {
+  if (keys.Space && !rider.jumpHeld) rider.jumpWait = 0.12;
+  rider.jumpHeld = !!keys.Space;
+  rider.jumpWait = Math.max(0, rider.jumpWait - dt);
+
+  if (rider.mode !== 'air') rider.ready = {};
+  const beforeX = rider.x, beforeY = rider.y;
+  if (rider.mode === 'snow') rideSnow(rider, keys, dt);
+  else if (rider.mode === 'air') flyThroughAir(rider, keys, dt);
+  else if (rider.mode === 'crash') tumble(rider, dt);
+  else slideRail(rider, dt);
+
+  if (rider.mode !== 'rail') {
+    catchRail(rider, beforeY, dt);
+    stayBesideRails(rider, beforeX);
+  }
+  updateLooks(rider, keys, dt);
+}
+
+function goForward(rider, dt) {
+  const oldX = rider.x, oldZ = rider.z;
+  rider.x += Math.sin(rider.heading) * rider.speed * dt;
+  rider.z -= Math.cos(rider.heading) * rider.speed * dt;
+
+  // The tall end of a ramp is a wall if you ride into it from below.
+  if (groundHeight(rider.x, rider.z) - rider.y > 0.6) {
+    rider.x = oldX;
+    rider.z = oldZ;
+    rider.speed *= -0.25;
+  }
+
+  // Soft edges: the snowbanks turn you along them before you reach the trees.
+  const edge = PARK_HALF_WIDTH + 2;
+  if (Math.abs(rider.x) > edge) {
+    rider.x = Math.sign(rider.x) * edge;
+    if (Math.sin(rider.heading) * rider.speed * rider.x > 0) {
+      rider.heading = ease(rider.heading, Math.round(rider.heading / Math.PI) * Math.PI, 10, dt);
+    }
+  }
+  if (rider.z > TOP_EDGE || rider.z < BOTTOM_EDGE) {
+    rider.z = Math.max(BOTTOM_EDGE, Math.min(TOP_EDGE, rider.z));
+    rider.speed = 0;
+  }
+}
+
+// Changes speed by the push, then lets air and snow slow it down.
+function changeSpeed(rider, push, friction, dt) {
+  rider.speed += (push - DRAG * rider.speed * Math.abs(rider.speed)) * dt;
+  rider.speed -= Math.sign(rider.speed) * Math.min(Math.abs(rider.speed), friction * dt);
+}
+
+function jump(rider) {
+  rider.mode = 'air';
+  rider.rail = null;
+  rider.climb += POP;
+  rider.jumpWait = 0;
+}
+
+const isFinished = (rider) => rider.z < -COURSE_LENGTH;
+
+// You stop by yourself after the finish, but W still lets you ride away.
+const isBraking = (rider, keys) => !!keys.KeyS || (isFinished(rider) && !keys.KeyW);
+
+function rideSnow(rider, keys, dt) {
+  const steer = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  const braking = isBraking(rider, keys);
+
+  // Turning: there's no limit, so you can spin all the way around.
+  rider.turn = ease(rider.turn, steer, 9, dt);
+  rider.heading += rider.turn * TURN_SPEED * dt;
+
+  // The hill pulls you down whichever way you face. Facing uphill you slow down,
+  // stop, and then slide backwards. W pushes the way you face, even uphill.
+  const downhill = Math.cos(rider.heading);
+  let push = braking ? 0 : PUSH * downhill;
+  if (keys.KeyW && !braking) push += 7.75 - 2.25 * downhill;
+  changeSpeed(rider, push, braking ? BRAKE : FRICTION, dt);
+
+  goForward(rider, dt);
+
+  // If the snow drops away faster than you can fall, you're flying.
+  const ground = groundHeight(rider.x, rider.z);
+  const falling = rider.y + (rider.climb - GRAVITY * dt) * dt;
+  if (falling > ground + 0.05) {
+    rider.mode = 'air';
+    rider.y = falling;
+    rider.climb -= GRAVITY * dt;
+  } else {
+    // The limit stops the steep side of a ramp from launching you into the sky.
+    rider.climb = Math.min(7, (ground - rider.y) / dt);
+    rider.y = ground;
+    if (rider.jumpWait > 0) {
+      // Hopping off a rail's little ramp is a normal hop, so you don't fly over the rail.
+      const onLeadIn = RAMPS.some((ramp) => ramp.type !== 'jump' && rampHeight(ramp, rider.x, rider.z) > 0);
+      if (onLeadIn) rider.climb = Math.min(rider.climb, -SLOPE * Math.cos(rider.heading) * rider.speed);
+      jump(rider);
+    }
+  }
+}
+
+const FULL_TURN = Math.PI * 2;
+
+// How far you are from upright, from -half a turn to +half a turn.
+const tiltFromUpright = (rider) => rider.flip - Math.round(rider.flip / FULL_TURN) * FULL_TURN;
+
+// In the air, WASD does tricks. A key you were already holding on the snow
+// doesn't count until you let go, so speeding up with W won't flip you by accident.
+function airKey(rider, keys, code) {
+  if (!keys[code]) rider.ready[code] = true;
+  return !!keys[code] && !!rider.ready[code];
+}
+
+// A spins left and D spins right. Let go to stop.
+function turnSpin(rider, keys, dt) {
+  const left = airKey(rider, keys, 'KeyA'), right = airKey(rider, keys, 'KeyD');
+  const way = (right ? 1 : 0) - (left ? 1 : 0);
+  rider.spinRate = ease(rider.spinRate, way * SPIN_SPEED, 12, dt);
+  rider.spin += rider.spinRate * dt;
+  if (way === 0) {
+    // Nearly lined up, forwards or backwards: straighten the board.
+    const off = rider.spin - Math.round(rider.spin / Math.PI) * Math.PI;
+    if (Math.abs(off) < SAFE_TILT) rider.spin -= off * (1 - Math.exp(-7 * dt));
+  }
+}
+
+// W (or I) is a front flip and S (or K) is a backflip. A tap does one full flip.
+// Holding keeps flipping until you let go.
+function turnFlip(rider, keys, dt) {
+  const front = airKey(rider, keys, 'KeyW') || keys.KeyI;
+  const back = airKey(rider, keys, 'KeyS') || keys.KeyK;
+  if (rider.flipWay === 0) {
+    const way = front ? 1 : back ? -1 : 0;
+    if (way === 0) {
+      // Nearly upright: straighten up. Otherwise you're stuck until you press again.
+      const tilt = tiltFromUpright(rider);
+      if (Math.abs(tilt) < SAFE_TILT) rider.flip -= tilt * (1 - Math.exp(-8 * dt));
+      return;
+    }
+    rider.flipWay = way;
+    rider.flipHeld = 0;
+    const turns = rider.flip / FULL_TURN;
+    rider.flipGoal = (way > 0 ? Math.floor(turns + 0.2) + 1 : Math.ceil(turns - 0.2) - 1) * FULL_TURN;
+  }
+
+  const holding = rider.flipWay > 0 ? front : back;
+  if (holding) rider.flipHeld += dt;
+  rider.flip += rider.flipWay * FLIP_SPEED * dt;
+
+  const reachedGoal = (rider.flip - rider.flipGoal) * rider.flipWay >= 0;
+  if (holding) {
+    if (reachedGoal) rider.flipGoal += rider.flipWay * FULL_TURN;
+  } else if (reachedGoal) {
+    rider.flip = rider.flipGoal;
+    rider.flipWay = 0;
+  } else if (rider.flipHeld >= TAP_TIME) {
+    rider.flipWay = 0;
+  }
+}
+
+// Checks a landing. Too far from upright, or too sideways on snow, means a crash.
+// A rail is fine sideways, because that's a boardslide.
+function landedUpright(rider, onRail = false) {
+  // Turn the spin into a new direction. An odd number of half turns lands you backwards.
+  const halfTurns = Math.round(rider.spin / Math.PI);
+  rider.heading += halfTurns * Math.PI;
+  rider.spin -= halfTurns * Math.PI;
+  rider.spinRate = 0;
+  if (halfTurns % 2 !== 0) {
+    rider.speed *= -1;
+    rider.pitch *= -1;
+    rider.tilt *= -1;
+    rider.backwards = rider.speed < 0;
+  }
+  const sideways = !onRail && Math.abs(rider.spin) > SAFE_TILT;
+
+  rider.flip = tiltFromUpright(rider);
+  rider.flipWay = 0;
+  if (Math.abs(rider.flip) <= SAFE_TILT && !sideways) return true;
+  rider.mode = 'crash';
+  rider.crashTime = CRASH_TIME;
+  rider.jumpWait = 0;
+  return false;
+}
+
+// Slide to a near stop in the snow, then get back up.
+function tumble(rider, dt) {
+  rider.turn = ease(rider.turn, 0, 9, dt);
+  rider.speed = ease(rider.speed, rider.speed < 0 ? -3 : 3, 2.2, dt);
+  goForward(rider, dt);
+  rider.climb -= GRAVITY * dt;
+  rider.y += rider.climb * dt;
+  const ground = groundHeight(rider.x, rider.z);
+  const onGround = rider.y <= ground;
+  if (onGround) {
+    rider.y = ground;
+    rider.climb = -SLOPE * Math.cos(rider.heading) * rider.speed;
+  }
+  rider.crashTime = Math.max(0, rider.crashTime - dt);
+  if (rider.crashTime === 0 && onGround) {
+    rider.mode = 'snow';
+    rider.jumpWait = 0;
+  }
+}
+
+function flyThroughAir(rider, keys, dt) {
+  turnFlip(rider, keys, dt);
+  turnSpin(rider, keys, dt);
+  rider.turn = ease(rider.turn, 0, 5, dt);
+  goForward(rider, dt);
+  rider.climb -= GRAVITY * dt;
+  rider.y += rider.climb * dt;
+
+  const ground = groundHeight(rider.x, rider.z);
+  if (rider.y <= ground) {
+    const snowClimb = -SLOPE * Math.cos(rider.heading) * rider.speed;
+    rider.squash = Math.min(1, Math.max(0, snowClimb - rider.climb) / 13);
+    rider.y = ground;
+    rider.climb = snowClimb;
+    if (landedUpright(rider)) rider.mode = 'snow';
+  }
+}
+
+function slideRail(rider, dt) {
+  const rail = rider.rail;
+  // Line up with the rail, facing either down or up the hill, whichever is closer.
+  const way = Math.cos(rider.heading) >= 0 ? 1 : -1;
+  const offset = way > 0 ? 0 : Math.PI;
+  const straight = Math.round((rider.heading - offset) / FULL_TURN) * FULL_TURN + offset;
+  rider.heading = ease(rider.heading, straight, 12, dt);
+  rider.turn = ease(rider.turn, 0, 9, dt);
+  changeSpeed(rider, PUSH * way, 0, dt);
+  rider.x = ease(rider.x, rail.x, 14, dt);
+  rider.z -= way * rider.speed * dt;
+  rider.y = railTop(rail, rider.z);
+  rider.climb = railSlope(rail) * way * rider.speed;
+
+  if (rider.jumpWait > 0) {
+    jump(rider);
+  } else if (rider.z < rail.z - rail.length || rider.z > rail.z) {
+    rider.mode = 'air';
+    rider.rail = null;
+  }
+}
+
+// Lands you on a rail if you come down on one, or ride up its little ramp.
+function catchRail(rider, beforeY, dt) {
+  if (rider.mode !== 'air') return;
+  for (const rail of RAILS) {
+    if (rider.z > rail.z || rider.z < rail.z - rail.length) continue;
+    if (Math.abs(rider.x - rail.x) > 1) continue;
+    const top = railTop(rail, rider.z);
+    const goingDown = rider.climb <= railSlope(rail) * Math.cos(rider.heading) * rider.speed;
+    const landing = goingDown && beforeY >= top - 0.3 && rider.y <= top + 0.05;
+    const rollingOn = rail.z - rider.z < 0.5 && Math.abs(rider.y - top) < 0.35 && rider.climb < 2;
+    if (landing || rollingOn) {
+      rider.y = top;
+      if (landedUpright(rider, true)) {
+        rider.mode = 'rail';
+        rider.rail = rail;
+        rider.speed *= Math.max(0.4, Math.abs(Math.cos(rider.heading)));
+      }
+      return;
+    }
+  }
+}
+
+// Rails are solid, so you slide along beside one instead of going through it.
+function stayBesideRails(rider, beforeX) {
+  const GAP = 0.55;
+  if (rider.mode === 'rail') return;
+  for (const rail of RAILS) {
+    if (rider.z > rail.z || rider.z < rail.z - rail.length) continue;
+    if (rider.y > railTop(rail, rider.z) - 0.3) continue;
+    if (Math.abs(rider.x - rail.x) < GAP || (rider.x - rail.x) * (beforeX - rail.x) < 0) {
+      rider.x = rail.x + (beforeX < rail.x ? -GAP : GAP);
+    }
+  }
+}
+
+// None of this changes where you go, only how the rider looks.
+function updateLooks(rider, keys, dt) {
+  const onSnow = rider.mode === 'snow', onRail = rider.mode === 'rail';
+  const braking = onSnow && isBraking(rider, keys);
+  rider.skid = ease(rider.skid, braking || onRail ? 1 : 0, onRail ? 14 : 8, dt);
+  rider.tuck = ease(rider.tuck, onSnow && keys.KeyW && !braking ? 1 : 0, 6, dt);
+  rider.squash = ease(rider.squash, 0, 5, dt);
+
+  // Riding backwards: the rider looks over the other shoulder.
+  if (onSnow || onRail) {
+    if (rider.speed < -1.5) rider.backwards = true;
+    else if (rider.speed > 1) rider.backwards = false;
+  }
+  rider.look = ease(rider.look, rider.backwards ? 1 : 0, 6, dt);
+
+  // Lie in the snow after a crash, then stand up again.
+  const lying = rider.mode === 'crash' && rider.crashTime > 0.5;
+  rider.fallen = ease(rider.fallen, lying ? 1 : 0, lying ? 10 : 7, dt);
+  if (rider.mode !== 'air') rider.spin = ease(rider.spin, 0, 8, dt);
+  if (lying) rider.flip = ease(rider.flip, (Math.sign(rider.flip) || 1) * Math.PI / 2, 9, dt);
+  else if (rider.mode !== 'air') rider.flip = ease(rider.flip, 0, 8, dt);
+
+  // Tip the board to match the snow or the rail, and level out in the air.
+  let pitch = -SLOPE * Math.cos(rider.heading);
+  if (rider.mode !== 'air' && Math.abs(rider.speed) > 1) pitch = Math.max(-0.6, Math.min(0.6, rider.climb / rider.speed));
+  let tilt = 0;
+  if (onSnow) {
+    const sideX = Math.cos(rider.heading) * 0.5, sideZ = Math.sin(rider.heading) * 0.5;
+    tilt = baseHeight(rider.x + sideX, rider.z + sideZ) - baseHeight(rider.x - sideX, rider.z - sideZ);
+  }
+  rider.pitch = ease(rider.pitch, pitch, rider.mode === 'air' ? 2.5 : 18, dt);
+  rider.tilt = ease(rider.tilt, tilt, 12, dt);
+}
+
+// ---------- The snowboarder ----------
+function addRider(THREE, scene) {
+  const paint = (color, roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness });
+  const jacket = paint('#c4472f'), pants = paint('#2c3550'), boots = paint('#1d2029');
+  const glove = paint('#25272e'), skin = paint('#d39b76'), helmet = paint('#3d3566', 0.35);
+  const lens = paint('#e39a3b', 0.15), deck = paint('#d9a935', 0.4);
+
+  const root = new THREE.Group();   // sits on the snow and points where you're going
+  const lean = new THREE.Group();   // tips into turns and swings sideways to brake
+  const upper = new THREE.Group();  // everything above the knees, so it can crouch
+  const flipper = new THREE.Group();  // turns the whole body around its middle
+  flipper.position.y = 1;
+  lean.position.y = -1;
+  root.add(flipper);
+  flipper.add(lean);
+  lean.add(upper);
+
+  const ball = (parent, material, radius, x, y, z) => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 20, 14), material);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  };
+  const limb = (parent, material, radius, from, to) => {
+    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
+    const direction = b.clone().sub(a);
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, direction.length(), 6, 14), material);
+    mesh.position.copy(a).add(b).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // The board points forward (negative z). The body faces sideways, like a real rider.
+  const board = limb(lean, deck, 0.2, [0, 0, 0.82], [0, 0, -0.82]);
+  board.scale.z = 0.14;
+  board.position.y = 0.06;
+  for (const z of [-0.36, 0.36]) {
+    limb(lean, boots, 0.11, [-0.07, 0.19, z], [0.12, 0.17, z]);
+    limb(lean, boots, 0.115, [-0.04, 0.2, z], [-0.02, 0.38, z]);
+    limb(lean, pants, 0.125, [-0.02, 0.4, z], [0.14, 0.7, z * 0.85]);
+    limb(upper, pants, 0.145, [0.14, 0.7, z * 0.85], [-0.08, 1.02, z * 0.35]);
+  }
+  limb(upper, jacket, 0.21, [-0.08, 1.06, 0], [-0.04, 1.2, 0]);
+  limb(upper, jacket, 0.235, [-0.04, 1.2, 0], [0.03, 1.5, -0.03]);
+  // Each arm bends at the elbow.
+  limb(upper, jacket, 0.09, [0.03, 1.58, -0.22], [0.04, 1.38, -0.5]);
+  limb(upper, jacket, 0.08, [0.04, 1.38, -0.5], [0.18, 1.3, -0.76]);
+  limb(upper, jacket, 0.09, [0.03, 1.58, 0.18], [0.0, 1.38, 0.46]);
+  limb(upper, jacket, 0.08, [0.0, 1.38, 0.46], [0.15, 1.32, 0.7]);
+  ball(upper, glove, 0.105, 0.22, 1.28, -0.84);
+  ball(upper, glove, 0.105, 0.19, 1.3, 0.78);
+
+  limb(upper, jacket, 0.11, [0.03, 1.65, -0.03], [0.04, 1.74, -0.04]);
+  const head = new THREE.Group();
+  head.position.set(0.05, 0, -0.05);
+  upper.add(head);
+  ball(head, skin, 0.185, 0.02, 1.92, -0.03);
+  ball(head, helmet, 0.225, -0.01, 1.97, 0);
+  const goggles = ball(head, lens, 0.15, 0.08, 1.94, -0.13);
+  goggles.scale.set(1, 0.62, 1);
+  root.traverse((part) => { part.castShadow = part.receiveShadow = true; });
+
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.8, 28),
+    new THREE.MeshBasicMaterial({ color: '#3f5a78', transparent: true, opacity: 0.2, depthWrite: false })
+  );
+  shadow.geometry.rotateX(-Math.PI / 2);
+  scene.add(shadow);  // separate from the rider, so it stays on the snow when you jump
+
+  scene.add(root);
+
+  const forward = new THREE.Vector3(), up = new THREE.Vector3(), right = new THREE.Vector3();
+  const basis = new THREE.Matrix4();
+
+  // Puts the model where the rider is, tilted to match the snow.
+  return function showRider(rider) {
+    const { x, y, z, heading } = rider;
+    forward.set(Math.sin(heading), rider.pitch, -Math.cos(heading)).normalize();
+    right.set(Math.cos(heading), rider.tilt, Math.sin(heading));
+    up.crossVectors(right, forward).normalize();
+    right.crossVectors(forward, up);
+    basis.makeBasis(right, up, forward.negate());
+    root.quaternion.setFromRotationMatrix(basis);
+    root.position.set(x, y, z);
+
+    // The shadow shrinks as you get higher, which helps you judge the landing.
+    const ground = groundHeight(x, z);
+    shadow.position.set(x, ground + 0.06, z);
+    shadow.rotation.x = -Math.atan(SLOPE);
+    if (rider.mode === 'snow') shadow.quaternion.copy(root.quaternion);
+    shadow.scale.setScalar(1 / (1 + Math.max(0, y - ground) * 0.12));
+
+    head.rotation.y = -rider.look * 2;
+    flipper.rotation.x = rider.backwards ? rider.flip : -rider.flip;  // front flips go the way you're moving
+    flipper.position.y = 1 - rider.fallen * 0.72;
+    lean.rotation.z = -rider.turn * 0.45 * Math.max(-1, Math.min(1, rider.speed / 12));
+    lean.rotation.y = -rider.skid * 1.2 - rider.spin;
+    upper.position.y = -Math.max(rider.tuck * 0.22, rider.squash * 0.35);
+    upper.rotation.x = -rider.tuck * 0.25;
+  };
+}
+
+// ---------- Scenery ----------
+function addSky(THREE, scene) {
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(900, 32, 24),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        top: { value: new THREE.Color('#4a86bf') },
+        horizon: { value: scene.fog.color },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform vec3 top;
+        uniform vec3 horizon;
+        varying vec3 vDir;
+        void main() {
+          float h = smoothstep(-0.2, 0.3, normalize(vDir).y);
+          gl_FragColor = vec4(mix(horizon, top, h), 1.0);
+          #include <colorspace_fragment>
+        }`,
+    })
+  );
+  sky.renderOrder = -1;
+
+  // The sun and clouds are soft, blurry pictures instead of solid shapes.
+  const softDot = (stops) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const paint = canvas.getContext('2d');
+    const blur = paint.createRadialGradient(64, 64, 0, 64, 64, 64);
+    for (const [spot, color] of stops) blur.addColorStop(spot, color);
+    paint.fillStyle = blur;
+    paint.fillRect(0, 0, 128, 128);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  };
+  const softSprite = (map, opacity) => new THREE.Sprite(new THREE.SpriteMaterial({
+    map, opacity, transparent: true, depthWrite: false, fog: false,
+  }));
+
+  // The camera looks downhill, so the sun and clouds sit low to stay in view.
+  const sun = softSprite(softDot([
+    [0, 'rgba(255,255,248,1)'], [0.13, 'rgba(255,252,232,1)'],
+    [0.2, 'rgba(255,244,208,0.5)'], [0.45, 'rgba(255,240,205,0.16)'], [1, 'rgba(255,240,205,0)'],
+  ]), 1);
+  sun.position.set(-330, 95, -650);
+  sun.scale.setScalar(330);
+  sky.add(sun);
+
+  const random = makeRandom(7);
+  const puff = softDot([[0, 'rgba(255,255,255,0.85)'], [0.45, 'rgba(255,255,255,0.4)'], [1, 'rgba(255,255,255,0)']]);
+  for (let i = 0; i < 10; i++) {
+    const angle = (i / 10) * Math.PI * 2 + random() * 0.4;
+    const height = -20 + random() * 170;
+    const width = 110 + random() * 120;
+    for (let j = 0; j < 12; j++) {
+      const cloud = softSprite(puff, 0.5);
+      const along = random() - 0.5;
+      const turn = angle + (along * width) / 700;
+      cloud.position.set(Math.sin(turn) * 700, height + (random() - 0.3) * 20 * (1 - Math.abs(along)), -Math.cos(turn) * 700);
+      const size = (50 + random() * 55) * (1.2 - Math.abs(along));
+      cloud.scale.set(size * 1.7, size * 0.6, 1);
+      sky.add(cloud);
+    }
+  }
+
+  scene.add(sky);
+  return sky;
+}
+
+// The snow ramps and the metal rails.
+function addCourse(THREE, scene) {
+  const snow = new THREE.MeshLambertMaterial({ color: '#dfe9f3', side: THREE.DoubleSide });
+  const lipPaint = new THREE.MeshStandardMaterial({ color: '#c4472f', roughness: 0.7 });
+  const railPaint = new THREE.MeshStandardMaterial({ color: '#b23a55', roughness: 0.35, metalness: 0.25 });
+  const postPaint = new THREE.MeshStandardMaterial({ color: '#4b5360', roughness: 0.6 });
+
+  for (const ramp of RAMPS) {
+    // A grid over the ramp, with one last row dropping straight down at the lip.
+    const ACROSS = 24, ALONG = 16;
+    const spots = [], triangles = [];
+    for (let row = 0; row <= ALONG + 1; row++) {
+      const z = ramp.z - Math.min(1, row / ALONG) * ramp.length;
+      for (let i = 0; i <= ACROSS; i++) {
+        const x = ramp.x + (i / ACROSS - 0.5) * ramp.width;
+        // Exact at the lip, where rounding could otherwise miss the ramp.
+        const safeZ = Math.max(z, ramp.z - ramp.length + 1e-6);
+        const extra = row > ALONG ? -0.3 : rampHeight(ramp, x, safeZ) + 0.02;
+        spots.push(x, baseHeight(x, z) + extra, z);
+        if (row <= ALONG && i < ACROSS) {
+          const a = row * (ACROSS + 1) + i, b = a + ACROSS + 1;
+          triangles.push(a, a + 1, b, b, a + 1, b + 1);
+        }
+      }
+    }
+    let shape = new THREE.BufferGeometry();
+    shape.setAttribute('position', new THREE.Float32BufferAttribute(spots, 3));
+    shape.setIndex(triangles);
+    shape = shape.toNonIndexed();  // keeps the edges crisp
+    shape.computeVertexNormals();
+    const hill = new THREE.Mesh(shape, snow);
+    hill.castShadow = hill.receiveShadow = true;
+    scene.add(hill);
+
+    if (ramp.type === 'jump') {
+      // A bright stripe along the lip, so you can see where to take off.
+      const flat = ramp.width - ramp.taper * 2;
+      const stripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, flat, 6, 12), lipPaint);
+      const z = ramp.z - ramp.length;
+      stripe.rotation.z = Math.PI / 2;
+      stripe.position.set(ramp.x, baseHeight(ramp.x, z) + ramp.height, z);
+      scene.add(stripe);
+    }
+  }
+
+  for (const rail of RAILS) {
+    const middle = rail.z - rail.length / 2;
+    const slope = railSlope(rail);
+    const bar = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.11, rail.length * Math.hypot(1, slope), 6, 14), railPaint
+    );
+    bar.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, slope, -1).normalize()
+    );
+    bar.position.set(rail.x, railTop(rail, middle) - 0.11, middle);
+    bar.castShadow = true;
+    scene.add(bar);
+
+    const posts = Math.round(rail.length / 6);
+    for (let i = 0; i <= posts; i++) {
+      const z = rail.z - 0.6 - (i / posts) * (rail.length - 1.2);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, rail.height + 0.3, 10), postPaint);
+      post.position.set(rail.x, railTop(rail, z) - 0.15 - (rail.height + 0.3) / 2, z);
+      post.castShadow = true;
+      scene.add(post);
+    }
+  }
+}
+
+// Faint lines across the snow, so you can feel how fast you're going.
+function makeSnowLines(THREE, width, length) {
+  const TILE = 24;  // metres covered by one copy of the picture
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const paint = canvas.getContext('2d');
+  paint.fillStyle = '#ffffff';
+  paint.fillRect(0, 0, 512, 512);
+
+  const random = makeRandom(99);
+  paint.lineCap = 'round';
+  for (let i = 0; i < 46; i++) {
+    const x = random() * 512, y = random() * 512, size = 30 + random() * 90;
+    paint.strokeStyle = `rgba(120, 155, 190, ${0.1 + random() * 0.16})`;
+    paint.lineWidth = 2 + random() * 3;
+    // Draw the edges twice so the copies join up without a seam.
+    for (const dx of [-512, 0, 512]) for (const dy of [-512, 0, 512]) {
+      paint.beginPath();
+      paint.moveTo(x + dx - size / 2, y + dy);
+      paint.quadraticCurveTo(x + dx, y + dy + 7, x + dx + size / 2, y + dy);
+      paint.stroke();
+    }
+  }
+
+  // Tiny specks make the snow look grainy up close.
+  for (let i = 0; i < 9000; i++) {
+    paint.fillStyle = `rgba(110, 140, 175, ${random() * 0.13})`;
+    paint.fillRect(random() * 512, random() * 512, 1.5, 1.5);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(width / TILE, length / TILE);
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function addSnow(THREE, scene) {
+  const length = COURSE_LENGTH + 500;
+  const geometry = new THREE.PlaneGeometry(300, length, 150, 850);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(0, 0, 100 - length / 2);
+
+  const points = geometry.attributes.position;
+  for (let i = 0; i < points.count; i++) {
+    points.setY(i, baseHeight(points.getX(i), points.getZ(i)));
+  }
+  geometry.computeVertexNormals();
+
+  const snow = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({
+    color: '#f3f7fb',
+    map: makeSnowLines(THREE, 300, length),
+  }));
+  snow.receiveShadow = true;
+  scene.add(snow);
+}
+
+function addTrees(THREE, scene) {
+  const COUNT = 900;
+  const random = makeRandom(42);
+
+  // Each tree is a trunk plus six layers of branches, each with some snow on top.
+  const parts = [{ shape: new THREE.CylinderGeometry(0.2, 0.32, 2, 7), y: 0.7, color: '#54402f' }];
+  for (let layer = 0; layer < 6; layer++) {
+    const radius = 2 * (1 - layer * 0.145), height = 2.1 - layer * 0.12, y = 2 + layer * 1.02;
+    const branches = new THREE.ConeGeometry(radius, height, 11, 1);
+    const snowTop = new THREE.ConeGeometry(radius * 0.72, height * 0.74, 11, 1);
+    // Push the edges in and out so the branches look ragged.
+    for (const shape of [branches, snowTop]) {
+      const p = shape.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        if (p.getY(i) > 0) continue;
+        const angle = Math.round(Math.atan2(p.getZ(i), p.getX(i)) / (Math.PI * 2 / 11));
+        const push = 0.86 + 0.28 * Math.abs(Math.sin(angle * 2.4 + layer * 1.7));
+        p.setXYZ(i, p.getX(i) * push, p.getY(i) - (push - 1) * 0.9, p.getZ(i) * push);
+      }
+      shape.computeVertexNormals();
+    }
+    parts.push({ shape: branches, y, color: '#33523f', vary: true });
+    parts.push({ shape: snowTop, y: y + height * 0.16, color: '#e9f0f6' });
+  }
+
+  const spots = [];
+  for (let i = 0; i < COUNT; i++) {
+    const side = random() < 0.5 ? -1 : 1;
+    const x = side * (PARK_HALF_WIDTH + 6 + Math.pow(random(), 1.4) * 95);
+    const z = 60 - random() * (COURSE_LENGTH + 400);
+    const size = 0.8 + random() * 1.1;
+    spots.push(new THREE.Matrix4().compose(
+      new THREE.Vector3(x, groundHeight(x, z) - 0.3, z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), random() * Math.PI * 2),
+      new THREE.Vector3(size, size * (0.9 + random() * 0.35), size)
+    ));
+  }
+
+  for (const part of parts) {
+    part.shape.translate(0, part.y, 0);
+    const mesh = new THREE.InstancedMesh(
+      part.shape, new THREE.MeshLambertMaterial({ color: part.color, flatShading: true }), COUNT
+    );
+    spots.forEach((spot, i) => {
+      mesh.setMatrixAt(i, spot);
+      if (part.vary) mesh.setColorAt(i, new THREE.Color().setScalar(0.75 + ((i * 37) % 50) / 100));
+    });
+    mesh.castShadow = true;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+  }
+}
+
+// ---------- Start ----------
+function start(THREE) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog('#d9e6f0', 70, 520);
+
+  const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 2000);
+
+  scene.add(new THREE.HemisphereLight('#d3e4f5', '#b4c4d8', 1.9));
+  const sunlight = new THREE.DirectionalLight('#ffedd0', 2.4);
+  sunlight.position.set(-330, 270, -250);
+  scene.add(sunlight, sunlight.target);
+
+  // Real shadows, only worked out near the rider to keep the game fast.
+  sunlight.castShadow = true;
+  sunlight.shadow.mapSize.set(2048, 2048);
+  Object.assign(sunlight.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 320 });
+  sunlight.shadow.bias = -0.0004;
+  sunlight.shadow.normalBias = 0.05;
+  const sunDirection = sunlight.position.clone().normalize();
+  function moveSunlight(view) {
+    // Moving in steps keeps the edges of the shadows from shimmering.
+    const snap = (value) => Math.round(value / 8) * 8;
+    sunlight.target.position.set(
+      snap(view.x + Math.sin(angle) * 25), snap(view.y), snap(view.z - Math.cos(angle) * 25)
+    );
+    sunlight.position.copy(sunlight.target.position).addScaledVector(sunDirection, 160);
+  }
+
+  const sky = addSky(THREE, scene);
+  addSnow(THREE, scene);
+  addTrees(THREE, scene);
+  addCourse(THREE, scene);
+
+  const rider = makeRider();
+  const showRider = addRider(THREE, scene);
+
+  // The camera floats behind the rider and catches up smoothly.
+  const cameraSpot = new THREE.Vector3();
+  const lookSpot = new THREE.Vector3();
+  let angle = 0;  // the way the camera looks: 0 is downhill
+  function followRider(view, dt) {
+    // Swing around to face the way you're moving, even if that's backwards.
+    const wanted = view.heading + (view.backwards ? Math.PI : 0);
+    const difference = wanted - angle;
+    angle += (difference - Math.round(difference / FULL_TURN) * FULL_TURN) * (1 - Math.exp(-3.5 * dt));
+    const ground = baseHeight(view.x, view.z);
+    const lift = view.y - ground;  // how far above the hill the rider is
+    const x = view.x - Math.sin(angle) * 6;
+    const z = view.z + Math.cos(angle) * 6;
+    cameraSpot.set(x, Math.max(baseHeight(x, z) + 3.2 + lift * 0.7, groundHeight(x, z) + 1.5), z);
+    camera.position.lerp(cameraSpot, 1 - Math.exp(-9 * dt));
+    const lookX = view.x + Math.sin(angle) * 8, lookZ = view.z - Math.cos(angle) * 8;
+    lookSpot.set(lookX, baseHeight(lookX, lookZ) + 1.4 + lift * 0.8, lookZ);
+    camera.lookAt(lookSpot);
+  }
+  followRider(rider, Infinity);
+
+  function resize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let lastTime = null;
+  let waiting = 0;                // time that hasn't been turned into movement yet
+  let before = { ...rider };      // where the rider was one step ago
+  renderer.setAnimationLoop((now) => {
+    const dt = lastTime === null ? 0 : Math.min((now - lastTime) / 1000, 0.1);
+    lastTime = now;
+
+    waiting += dt;
+    while (waiting >= STEP) {
+      before = { ...rider };
+      moveRider(rider, keys, STEP);
+      // Landing resets the flip and spin counts, so don't draw that as a sudden spin.
+      if (before.mode === 'air' && rider.mode !== 'air') before = { ...rider };
+      waiting -= STEP;
+    }
+
+    // Draw the rider in between steps so the movement looks smooth.
+    const view = { ...rider };
+    for (const name in rider) {
+      if (typeof rider[name] === 'number') {
+        view[name] = before[name] + (rider[name] - before[name]) * (waiting / STEP);
+      }
+    }
+    showRider(view);
+    followRider(view, dt);
+    moveSunlight(view);
+
+    sky.position.copy(camera.position);  // the sky always stays far away
+    renderer.render(scene, camera);
+  });
+}
+
+let THREE;
+try {
+  THREE = await import(THREE_URL);
+} catch (error) {
+  console.error(error);
+  showMessage("The 3D library couldn't load. Check your internet connection, then refresh the page.");
+}
+
+if (THREE) {
+  try {
+    start(THREE);
+  } catch (error) {
+    console.error(error);
+    showMessage("The game couldn't start. Your browser may have 3D graphics (WebGL) turned off.");
+  }
+}
+</script>
+</body>
+</html>

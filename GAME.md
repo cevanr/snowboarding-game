@@ -1,0 +1,63 @@
+# Snowboarding Game
+
+A 3D snowboarding game that runs in a browser. You ride a terrain park from top to bottom and land big tricks for points.
+
+## Goal
+
+Get the highest score you can in one run, then try to beat your best.
+
+It should feel similar to the game CORK7. The best parts to borrow are:
+
+- The map: an urban winter town feel, with turns
+- Controlling your character in the air with WASD
+
+## The run
+
+- One set course, about 1 minute long
+- You can ride in any direction: across the hill, back up it, or backwards
+- 8-10 features: rails, boxes and jumps
+- Your final score shows at the bottom, and your best score is saved
+
+## Tricks
+
+- Spins, flips, grabs, and grinds on rails and boxes
+- Simple tricks take one key press
+- Holding a key makes a bigger trick worth more points, but you have to let go in time to land it
+- Linking tricks together gives a small bonus, but it isn't the main way to score
+
+## Crashing
+
+- You lose the points for that trick, get back up and keep riding
+
+## Controls
+
+| Key | On snow | In the air |
+|---|---|---|
+| A / D | Steer | Spin left / right |
+| W / S | Speed up / brake | Front flip / backflip |
+| Space | Jump, also off rails | - |
+| I / K | - | Also front flip / backflip |
+| J / L | - | Two different grabs |
+| R (hold 2 seconds) | Restart | Restart |
+
+## Look
+
+- Camera follows from behind the rider in 3D
+- A little cartoony, but leaning more realistic: softer colors and real shadows
+- The light changes gradually during the run: day, then sunset, then night with park lights
+
+## Tech
+
+- Plain HTML and JavaScript in one file, `index.html`
+- Three.js (a 3D library) loads from the web, so you need internet to play
+
+## Maybe later
+
+- Halfpipes
+- Timed mode
+- Endless mode
+- Game controller support
+
+## Not decided yet
+
+- Music and sound effects
