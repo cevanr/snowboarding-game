@@ -497,11 +497,17 @@ function makeRider() {
     slid: 0,                 // metres slid along this rail
     results: [],             // finished tricks waiting to be shown on the screen
     crashTime: 0,            // time left before you get back up
+    fallSide: 1,             // falling on his front (1) or his back (-1)
+    fallPower: 0,            // how hard the crash was (0 to 1)
+    fallFlip: 0,             // where the somersault ends
+    tip: 0, tipGoal: 0, tipRate: 0,     // how far he's tipped over sideways
+    swirl: 0, swirlGoal: 0, swirlRate: 0,  // spinning round flat on the snow as he slides
     fallen: 0, skid: 0, tuck: 0, squash: 0, pitch: -SLOPE, tilt: 0,  // only for looks
     bend: 0, bendRate: 0,    // how bent the knees are (0 to 1)
     arms: 0, armsRate: 0,    // how high the arms are: + is up, - is down
     sway: 0, swayRate: 0,    // the shoulders tipping towards the nose (-) or tail (+)
     bendGoal: 0, armsGoal: 0, swayGoal: 0,  // where each one is heading
+    swirls: false,           // fast falls spin round as they slide
     flair: 0.4,              // follows style smoothly from one jump to the next
     press: 0, lastClimb: 0,  // how hard the snow is pushing up, like on the curve of a jump
     aloft: 0, airTime: 0, wobble: 0, style: 0.4,  // style is a little different on every jump
@@ -865,6 +871,7 @@ function landedUpright(rider, rail = null) {
   const sideways = !rail && Math.abs(rider.spin) > SAFE_TILT;
 
   rider.flip = tiltFromUpright(rider);
+  const wasFlipping = rider.flipRate;
   rider.flipWay = rider.flipRate = 0;
   const holdingOn = rider.grab && rider.grabHeld >= GRAB_COUNTS;
   if (Math.abs(rider.flip) <= SAFE_TILT && !sideways && !holdingOn) {
@@ -874,6 +881,13 @@ function landedUpright(rider, rail = null) {
   rider.results.push({ name, points: 0, crashed: true });
   rider.mode = 'crash';
   rider.crashTime = CRASH_TIME;
+  // A bad flip turns into a somersault. Anything else tips him onto his front or back.
+  const upsideDown = Math.abs(rider.flip) > 0.5;
+  rider.fallSide = Math.sign(rider.spin) || Math.sign(rider.style) || 1;
+  rider.fallPower = Math.min(1, Math.abs(rider.speed) / 20);
+  rider.fallFlip = upsideDown ? Math.sign(rider.flip) * FULL_TURN : 0;
+  rider.swirls = !upsideDown && Math.abs(rider.speed) > 10;
+  rider.flipRate = upsideDown ? wasFlipping : 0;
   rider.jumpWait = 0;
   return false;
 }
@@ -895,6 +909,27 @@ function tumble(rider, dt) {
   if (rider.crashTime === 0 && onGround) {
     rider.mode = 'snow';
     rider.jumpWait = 0;
+    // Forget any full turns from the fall, so he doesn't unwind them.
+    const extra = Math.round(rider.flip / FULL_TURN) * FULL_TURN;
+    const extraSwirl = Math.round(rider.swirl / FULL_TURN) * FULL_TURN;
+    rider.flip -= extra;
+    rider.swirl -= extraSwirl;
+    rider.swirlGoal -= extraSwirl;
+    rider.flipRate = 0;
+  }
+}
+
+// The fall itself, which is only for looks: tumble, slide to a stop, then push back up.
+const GETS_UP = 0.72;  // seconds before the end that he starts getting up
+function fallOver(rider, dt) {
+  const crashed = rider.mode === 'crash', down = crashed && rider.crashTime > GETS_UP;
+  const way = rider.speed < 0 ? -1 : 1;
+  rider.fallen = ease(rider.fallen, crashed ? 1 : 0, crashed ? 18 : 7, dt);
+  flow(rider, 'tip', down ? rider.fallSide * 1.45 : 0, down ? 11 : 7.5, dt);
+  flow(rider, 'swirl', crashed && rider.swirls ? -rider.fallSide * way * FULL_TURN : 0, 5.5, dt);
+  if (crashed) {
+    rider.flipRate = settle(rider.flip, rider.flipRate, rider.fallFlip, 7, dt);
+    rider.flip += rider.flipRate * dt;
   }
 }
 
@@ -1053,9 +1088,18 @@ function loosenUp(rider, dt) {
     arms = 0.55 + wave(2.3) * 0.2;
     sway = wave(1.9) * 0.5;
   } else if (rider.mode === 'crash') {
-    bend = 0.4;
-    arms = 0.9;
-    sway = wave(4) * 0.5;
+    const since = CRASH_TIME - rider.crashTime;
+    if (since < 0.5) {                        // curl up for the tumble
+      bend = 0.85;
+      arms = 0.5;
+    } else if (rider.crashTime > GETS_UP) {   // sprawl out and slide
+      bend = 0.2;
+      arms = 1;
+      sway = rider.fallSide * 0.5;
+    } else {                                  // crouch, push off the snow, and stand
+      bend = rider.crashTime > 0.25 ? 1 : 0.45;
+      arms = rider.crashTime > 0.25 ? -0.5 : 0.3;
+    }
   } else {
     // Sink into turns, stops and the curve of a jump, and lean the way you're turning.
     const fast = Math.min(1, Math.abs(rider.speed) / 20);
@@ -1092,15 +1136,12 @@ function updateLooks(rider, keys, dt) {
   }
   rider.look = ease(rider.look, rider.backwards ? 1 : 0, 6, dt);
 
-  // Lie in the snow after a crash, then stand up again.
-  const lying = rider.mode === 'crash' && rider.crashTime > 0.5;
-  rider.fallen = ease(rider.fallen, lying ? 1 : 0, lying ? 10 : 7, dt);
+  fallOver(rider, dt);
   // On a rail, settle into the grind. On the snow, straighten up.
   const { turn = 0, tip = 0 } = (onRail && rider.grind) || {};
   const side = rider.spin < 0 ? -1 : 1;
   if (rider.mode !== 'air') rider.spin = ease(rider.spin, side * turn * Math.PI / 180, onRail ? 12 : 8, dt);
-  if (lying) rider.flip = ease(rider.flip, (Math.sign(rider.flip) || 1) * Math.PI / 2, 9, dt);
-  else if (rider.mode !== 'air') rider.flip = ease(rider.flip, tip, 8, dt);
+  if (onSnow || onRail) rider.flip = ease(rider.flip, tip, 8, dt);
 
   // Tip the board to match the snow or the rail, and level out in the air.
   let pitch = slopeAlong(rider.x, rider.z, rider.heading);
@@ -1303,6 +1344,33 @@ function addRider(THREE, scene) {
     arm.turning.scale.setScalar(1 + (longer - 1) * amount);
   };
 
+  // While falling, works out which part of the body is lowest and rests that on the snow, so
+  // he never sinks in or floats, whichever way up he is. Each spot has a size around it.
+  const touching = [
+    [head, [-0.02, 1.95, 0.01], 0.19], [torso.parts, [-0.05, 1.5, -0.14], 0.14], [torso.parts, [-0.05, 1.5, 0.14], 0.14],
+    [torso.parts, [-0.05, 1.12, 0], 0.22], [hips, [0, 0, 0], 0.17],
+    [frontArm.parts, [0.22, 1.28, -0.84], -0.3], [backArm.parts, [0.19, 1.3, 0.78], -0.3],  // hands can dig in
+    [frontArm.parts, [0.04, 1.38, -0.5], -0.02], [backArm.parts, [0, 1.38, 0.46], -0.02],
+    ...legs.map(({ thigh }) => [thigh, [0, -LEG / 2, 0], 0.11]),
+    ...[[-0.17, -0.85], [0.17, -0.85], [-0.17, 0.85], [0.17, 0.85]].map(([x, z]) => [lean, [x, 0.06, z], 0.03]),
+  ];
+  const spot = new THREE.Vector3();
+  const restOnSnow = (rider) => {
+    root.updateWorldMatrix(true, true);
+    let lowest = Infinity;
+    for (const [part, at, size] of touching) {
+      const high = part.localToWorld(spot.set(...at)).sub(root.position).dot(up);
+      lowest = Math.min(lowest, high - size);
+    }
+    // Two bounces, the second one smaller.
+    const since = rider.mode === 'crash' ? CRASH_TIME - rider.crashTime : 9;
+    const hop = (from, long, high) => {
+      const t = (since - from) / long;
+      return t > 0 && t < 1 ? 4 * t * (1 - t) * high * rider.fallPower : 0;
+    };
+    flipper.position.y += (hop(0.04, 0.36, 0.45) + hop(0.4, 0.24, 0.14) - lowest) * rider.fallen;
+  };
+
   // Puts the model where the rider is, tilted to match the snow.
   return function showRider(rider) {
     const { x, y, z, heading } = rider;
@@ -1312,6 +1380,7 @@ function addRider(THREE, scene) {
     right.crossVectors(forward, up);
     basis.makeBasis(right, up, forward.negate());
     root.quaternion.setFromRotationMatrix(basis);
+    root.rotateY(rider.swirl);
     root.position.set(x, y, z);
 
     // The shadow shrinks as you get higher, which helps you judge the landing.
@@ -1336,16 +1405,17 @@ function addRider(THREE, scene) {
     backArm.turning.rotation.set(-rider.arms * 0.95 - rider.sway * 0.35, tight * 0.75 + bend * 0.25, 0);
     lean.position.y = -1 + (grabbing + bend * rider.aloft * free) * 0.3;
     lean.rotation.x = -rider.sway * 0.18 * rider.aloft;  // the board tips a little in the air too
-    flipper.rotation.z = -rider.twist * 0.2;
+    flipper.rotation.z = -rider.twist * 0.2 - rider.tip;
     head.rotation.y = -rider.look * 2 - rider.twist * 0.45;
     flipper.rotation.x = rider.backwards ? rider.flip : -rider.flip;  // front flips go the way you're moving
-    flipper.position.y = 1 - rider.fallen * 0.72;
+    flipper.position.y = 1;
     lean.rotation.z = -rider.turn * 0.45 * Math.max(-1, Math.min(1, rider.speed / 12));
     lean.rotation.y = -rider.skid * 1.2 - rider.spin + shifty * 0.45;
     const down = Math.max(rider.tuck * 0.22, rider.squash * 0.4, tight * 0.2, bend * 0.46) * free + grabbing * 0.53;
     upper.position.y = 0.11 - down;  // longer legs lift him up a little
     upper.rotation.x = -rider.tuck * 0.25;
     bendLegs();
+    if (rider.fallen > 0.01) restOnSnow(rider);
     root.updateWorldMatrix(true, true);
     reachFor(frontArm, [0.22, 1.28, -0.84], [-0.2, 0.1, -0.14], front);
     reachFor(backArm, [0.19, 1.3, 0.78], [0.2, 0.1, 0.06], back);
@@ -2852,7 +2922,8 @@ function start(THREE) {
       before = { ...rider };
       moveRider(rider, keys, STEP);
       // Landing resets the flip and spin counts, so don't draw that as a sudden spin.
-      if (before.mode === 'air' && rider.mode !== 'air') before = { ...rider };
+      // Getting up after a fall resets them too.
+      if (before.mode !== rider.mode && (before.mode === 'air' || before.mode === 'crash')) before = { ...rider };
       waiting -= STEP;
     }
 
