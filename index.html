@@ -126,11 +126,12 @@
   #menu h1 { margin: 0; color: #d4262c; font: 40px/1 'Painted', 'Marker Felt', cursive; }
   #menu p { margin: 0; }
   #parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-  #parts button {
+  #parts button, #editor .hats button {
     padding: 7px 2px; border: 0; border-radius: 10px; cursor: pointer; background: #dbe5f4; color: #17305f;
     font: 600 14px system-ui, sans-serif;
   }
-  #parts button[aria-pressed="true"] { background: #17305f; color: #fff; }
+  #editor .hats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+  #parts button[aria-pressed="true"], #editor .hats button[aria-pressed="true"] { background: #17305f; color: #fff; }
   #editor { flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; padding: 4px; }
   #editor h2 { margin: 8px 0 7px; font: 600 15px system-ui, sans-serif; }
   #editor h2:first-child { margin-top: 0; }
@@ -1249,6 +1250,11 @@ const OUTFIT = {
     colours: { Orange: '#d95f2a', Red: '#b8292f', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8', Pink: '#d4608f', White: '#e9ebee', Black: '#26282f' },
     designs: { plain: 'Plain', fold: 'Two-tone', bobble: 'Pom-pom', hoops: 'Hoops', zigzag: 'Zigzag', spots: 'Spots' },
   },
+  helmet: {
+    name: 'Helmet', second: { key: 'helmetSecond', original: '#f0e6d2' },
+    colours: { Black: '#26282f', White: '#e9ebee', Grey: '#7d838c', Red: '#b8292f', Orange: '#d9702a', Yellow: '#d9ad2b', Green: '#3f7a45', Blue: '#2a55a8' },
+    designs: { plain: 'Plain', racing: 'Racing', split: 'Split', bolt: 'Lightning', checks: 'Checks', spots: 'Spots', camo: 'Camo', splatter: 'Splatter' },
+  },
   goggles: { name: 'Goggles', colours: { Purple: '#6b4fd0', Blue: '#2f7fd6', Green: '#2f9e62', Gold: '#d99a22', Red: '#c93a34', Pink: '#d6559c', Silver: '#aab4bf', Black: '#1b1d22' } },
   gloves: { name: 'Gloves', colours: { Black: '#22242b', Grey: '#7d838c', White: '#e4e7ea', Brown: '#6b4a35', Red: '#b8292f', Orange: '#d9702a', Blue: '#2a55a8', Green: '#3f7a45' } },
   boots: { name: 'Boots', colours: { Brown: '#3a2a22', Black: '#1f2126', Grey: '#7d838c', White: '#e4e7ea', Tan: '#a67c4d', Red: '#96292d', Blue: '#2a4a8c', Green: '#4b5c3a' } },
@@ -1258,6 +1264,7 @@ const OUTFIT = {
     designs: { plain: 'Plain', racing: 'Racing', split: 'Split', bolt: 'Lightning', mountains: 'Peaks', stars: 'Stars', checks: 'Checks', zigzag: 'Zigzag', camo: 'Camo', splatter: 'Splatter' },
   },
 };
+const HATS = ['beanie', 'helmet'];  // he wears one of these
 // Every part can have these colours too.
 const MORE_COLOURS = {
   Cream: '#f0e6d2', Sand: '#d8c3a0', Coral: '#f0806a', 'Hot pink': '#ff5fa2', Magenta: '#c22a86',
@@ -1265,7 +1272,7 @@ const MORE_COLOURS = {
   'Neon yellow': '#e4f03a', Olive: '#6d6f35', 'Dark green': '#1f4a35', Midnight: '#18244a', Maroon: '#5e1f2d',
 };
 function originalOutfit() {
-  const outfit = {};
+  const outfit = { hat: HATS[0] };
   for (const [part, { colours, designs, second }] of Object.entries(OUTFIT)) {
     outfit[part] = Object.values(colours)[0];
     if (!designs) continue;
@@ -1283,7 +1290,7 @@ function loadOutfit() {
     const saved = JSON.parse(localStorage.getItem(OUTFIT_KEY)) || {};
     for (const key in outfit) {
       const designs = key.endsWith('Design') && OUTFIT[key.slice(0, -6)].designs;
-      const fine = designs ? Object.hasOwn(designs, saved[key]) : /^#[0-9a-f]{6}$/.test(saved[key]);
+      const fine = key === 'hat' ? HATS.includes(saved.hat) : designs ? Object.hasOwn(designs, saved[key]) : /^#[0-9a-f]{6}$/.test(saved[key]);
       if (fine) outfit[key] = saved[key];
     }
   } catch (error) { /* nothing saved, or saving is turned off */ }
@@ -1297,7 +1304,7 @@ function saveOutfit(outfit) {
 
 // Paints a design onto a flat picture, which then gets wrapped around the clothes.
 // wide and high are the real size in metres, so patterns are the same size everywhere.
-// where is the thing being painted: coat, sleeve, leg, hat, board, or icon for the menu.
+// where is the thing being painted: coat, sleeve, leg, hat, helmet, board, or icon for the menu.
 const DESIGNS = {
   plain() {},
   stripe(c, wide, high, where) {  // on the jacket itself, the stripe is a separate band
@@ -1328,9 +1335,10 @@ const DESIGNS = {
     if (where === 'icon') c.fillRect(wide * 0.42, 0, wide * 0.16, high);
     else for (const x of [0, 0.5, 1]) c.fillRect(wide * x - 0.035, 0, 0.07, high);
   },
-  racing(c, wide, high) {
-    c.fillRect(wide * 0.26, 0, wide * 0.18, high);
-    c.fillRect(wide * 0.56, 0, wide * 0.18, high);
+  racing(c, wide, high, where) {
+    const thick = where === 'helmet' ? 0.06 : wide * 0.18, gap = thick * 0.67;
+    c.fillRect(wide / 2 - gap / 2 - thick, 0, thick, high);
+    c.fillRect(wide / 2 + gap / 2, 0, thick, high);
   },
   split(c, wide, high) { c.fillRect(wide / 2, 0, wide / 2, high); },
   checks(c, wide, high) {
@@ -1449,7 +1457,7 @@ function addRider(THREE, scene) {
   const printed = (where, wide, high, roughness) => {
     const canvas = document.createElement('canvas');
     canvas.width = where === 'board' ? 128 : 512;
-    canvas.height = where === 'board' ? 512 : 256;
+    canvas.height = where === 'board' || where === 'helmet' ? 512 : 256;
     const material = paint(undefined, roughness);
     material.map = new THREE.CanvasTexture(canvas);
     material.map.colorSpace = THREE.SRGBColorSpace;
@@ -1465,6 +1473,7 @@ function addRider(THREE, scene) {
   };
   const coatPrint = printed('coat', 1.5, 0.73), sleevePrint = printed('sleeve', 0.62, 0.5);
   const legPrint = printed('leg', 0.76, 0.64), hatPrint = printed('hat', 1.2, 0.26, 0.95), boardPrint = printed('board', 0.38, 1.74, 0.4);
+  const helmetPrint = printed('helmet', 0.96, 0.96, 0.35);
   const beanie = paint(undefined, 0.95), pom = paint(undefined, 0.95), glove = paint(), scarf = paint(), strap = paint();
   const lens = paint(undefined, 0.1);
   const frame = paint('#17181d', 0.4), skin = paint('#d39b76');
@@ -1477,6 +1486,10 @@ function addRider(THREE, scene) {
     beanie.color.set(outfit.beanieDesign === 'fold' ? outfit.beanieSecond : outfit.beanie);  // the fold
     pom.color.set(outfit.beanieSecond);
     bobble.visible = outfit.beanieDesign === 'bobble';
+    beanieParts.visible = outfit.hat === 'beanie';
+    helmetParts.visible = outfit.hat === 'helmet';
+    goggleStrap.scale.setScalar(outfit.hat === 'helmet' ? 1.1 : 1);  // around the outside of the helmet
+    helmetPrint.print(outfit.helmetDesign, outfit.helmet, outfit.helmetSecond);
     band.visible = outfit.jacketDesign === 'stripe';
     for (const print of [coatPrint, sleevePrint]) print.print(outfit.jacketDesign, outfit.jacket, outfit.stripe);
     legPrint.print(outfit.pantsDesign, outfit.pants, outfit.pantsSecond);
@@ -1602,23 +1615,53 @@ function addRider(THREE, scene) {
   torso.parts.add(head);
   // Part of a ball around the head. The face looks this way, and turn and tall are angles.
   const FACE = 4.15;
-  const around = (material, radius, turn, top, bottom) => {
+  const beanieParts = new THREE.Group(), helmetParts = new THREE.Group();
+  head.add(beanieParts, helmetParts);
+  const around = (material, radius, turn, top, bottom, parent = head) => {
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 20, FACE - turn / 2, turn, top, bottom - top), material);
     mesh.position.set(-0.02, 1.93, 0.01);
-    head.add(mesh);
+    parent.add(mesh);
     return mesh;
   };
   ball(head, skin, 0.182, -0.02, 1.925, 0.01);
   around(scarf, 0.187, Math.PI * 2, 1.98, Math.PI);      // neck warmer pulled up over the chin
-  around(hatPrint.material, 0.205, Math.PI * 2, 0, 1.2).scale.y = 1.16;                 // a beanie, pulled down at the back
-  around(beanie, 0.205, Math.PI * 2 - 2.5, 1.1, 1.85).rotation.y = Math.PI;
+  around(hatPrint.material, 0.205, Math.PI * 2, 0, 1.2, beanieParts).scale.y = 1.16;                 // a beanie, pulled down at the back
+  around(beanie, 0.205, Math.PI * 2 - 2.5, 1.1, 1.85, beanieParts).rotation.y = Math.PI;
   const fold = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.026, 10, 40), beanie);
-  const bobble = ball(head, pom, 0.075, -0.02, 2.2, 0.01);
+  const bobble = ball(beanieParts, pom, 0.075, -0.02, 2.2, 0.01);
   fold.position.set(-0.02, 2.015, 0.01);
   fold.rotation.x = Math.PI / 2;
   fold.scale.z = 1.7;
-  head.add(fold);
-  around(strap, 0.2125, Math.PI * 2 - 2.0, 1.42, 1.6).rotation.y = Math.PI;  // goggle strap
+  beanieParts.add(fold);
+  // The helmet: a hard shell that comes down over the back and sides, with padding over the
+  // ears, a small brim and air vents. Its design is painted from above, with the front at the top.
+  const faceX = -Math.cos(FACE), faceZ = Math.sin(FACE);
+  const shell = (turn, top, bottom, spin) => {
+    const { geometry } = around(helmetPrint.material, 0.23, turn, top, bottom, helmetParts);
+    geometry.rotateY(spin);
+    const { position, uv } = geometry.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      const x = position.getX(i), z = position.getZ(i), flat = Math.hypot(x, z) || 1;
+      const far = Math.acos(Math.max(-1, Math.min(1, position.getY(i) / 0.23))) / 4.2 / flat;
+      uv.setXY(i, 0.5 + (z * faceX - x * faceZ) * far, 0.5 + (x * faceX + z * faceZ) * far);
+    }
+  };
+  shell(Math.PI * 2, 0, 1.2, 0);
+  shell(Math.PI * 2 - 2.5, 1.19, 1.95, Math.PI);
+  around(frame, 0.238, 2.5, 1.11, 1.21, helmetParts);  // brim
+  for (const side of [-1, 1]) {
+    const pad = ball(helmetParts, frame, 0.075, -0.02 - faceZ * side * 0.172, 1.82, 0.01 + faceX * side * 0.172);
+    pad.scale.set(0.75, 1.15, 0.75);
+    for (const tilt of [-0.35, 0.2, 0.75]) {
+      const vent = ball(helmetParts, frame, 0.03, 0, 0, 0);
+      const forwards = Math.sin(tilt) * 0.222, sideways = side * 0.095;
+      vent.position.set(-0.02 + faceX * forwards - faceZ * sideways, 1.93 + Math.sqrt(0.223 ** 2 - forwards ** 2 - sideways ** 2), 0.01 + faceZ * forwards + faceX * sideways);
+      vent.rotation.y = Math.atan2(faceX, faceZ);
+      vent.scale.set(0.45, 0.5, 1.2);
+    }
+  }
+  const goggleStrap = around(strap, 0.2125, Math.PI * 2 - 2.0, 1.42, 1.6);
+  goggleStrap.rotation.y = Math.PI;  // goggle strap
   around(frame, 0.214, 2.3, 1.24, 1.84);
   around(lens, 0.221, 2.06, 1.3, 1.77);
   root.traverse((part) => { part.castShadow = part.receiveShadow = true; });
@@ -3202,12 +3245,30 @@ function makeMenu({ wear, looking, opened, closed, restart }) {
     };
   }
 
+  let editing = '';
   function edit(part) {
+    editing = part;
     const { name, colours, designs, second } = OUTFIT[part], updates = [];
     const box = find('editor');
     box.replaceChildren();
     box.scrollTop = 0;
-    for (const button of find('parts').children) button.setAttribute('aria-pressed', button.dataset.part === part);
+    for (const button of find('parts').children) button.setAttribute('aria-pressed', button.dataset.part === (HATS.includes(part) ? 'hat' : part));
+    if (HATS.includes(part)) {
+      const choices = document.createElement('div');
+      choices.className = 'hats';
+      for (const hat of HATS) {
+        const button = document.createElement('button');
+        button.textContent = OUTFIT[hat].name;
+        button.setAttribute('aria-pressed', hat === part);
+        button.addEventListener('click', () => {
+          change({ hat });
+          edit(hat);
+          box.querySelector('.hats [aria-pressed="true"]').focus();
+        });
+        choices.append(button);
+      }
+      box.append(choices);
+    }
     updates.push(addColours(part === 'gloves' ? 'Gloves and scarf colour' : `${name} colour`, part, { ...colours, ...MORE_COLOURS }).update);
     if (designs) {
       const heading = document.createElement('h2'), grid = document.createElement('div');
@@ -3236,11 +3297,15 @@ function makeMenu({ wear, looking, opened, closed, restart }) {
     refresh();
     looking(part);
   }
-  for (const part in OUTFIT) {
+  const changeAll = (changes) => {
+    change(changes);
+    if (HATS.includes(editing)) edit(outfit.hat);
+  };
+  for (const part of ['jacket', 'pants', 'hat', 'goggles', 'gloves', 'boots', 'board']) {
     const button = document.createElement('button');
-    button.textContent = OUTFIT[part].name;
+    button.textContent = part === 'hat' ? 'Hat' : OUTFIT[part].name;
     button.dataset.part = part;
-    button.addEventListener('click', () => edit(part));
+    button.addEventListener('click', () => edit(part === 'hat' ? outfit.hat : part));
     find('parts').append(button);
   }
   edit('jacket');
@@ -3272,9 +3337,9 @@ function makeMenu({ wear, looking, opened, closed, restart }) {
   find('open-menu').addEventListener('click', open);
   find('keep-riding').addEventListener('click', close);
   find('start-again').addEventListener('click', () => { close(); restart(); });
-  find('original').addEventListener('click', () => change(originalOutfit()));
+  find('original').addEventListener('click', () => changeAll(originalOutfit()));
   find('surprise').addEventListener('click', () => {
-    const pick = (list) => list[Math.floor(Math.random() * list.length)], changes = {};
+    const pick = (list) => list[Math.floor(Math.random() * list.length)], changes = { hat: pick(HATS) };
     for (const [part, { colours, designs, second }] of Object.entries(OUTFIT)) {
       const all = [...Object.values(colours), ...Object.values(MORE_COLOURS)];
       changes[part] = pick(all);
@@ -3282,7 +3347,7 @@ function makeMenu({ wear, looking, opened, closed, restart }) {
       changes[`${part}Design`] = pick(Object.keys(designs));
       changes[second.key] = pick(all.filter((colour) => colour !== changes[part]));
     }
-    change(changes);
+    changeAll(changes);
   });
   return open;
 }
