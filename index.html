@@ -484,6 +484,7 @@ function makeRider() {
     spinPush: 0, flipPush: 0,  // these build up first, so turns start gently
     grab: '', grabHeld: 0,   // the grab you're holding right now, and for how long
     bestGrab: '', bestGrabHeld: 0,  // the longest one in this jump, which is the one that counts
+    frontReachGoal: 0, backReachGoal: 0, frontReachRate: 0, backReachRate: 0,
     frontReach: 0, backReach: 0,    // how far each hand has reached for the board (0 to 1)
     ready: {},               // which of WASD have been let go since take-off
     score: 0,
@@ -501,6 +502,7 @@ function makeRider() {
     arms: 0, armsRate: 0,    // how high the arms are: + is up, - is down
     sway: 0, swayRate: 0,    // the shoulders tipping towards the nose (-) or tail (+)
     bendGoal: 0, armsGoal: 0, swayGoal: 0,  // where each one is heading
+    flair: 0.4,              // follows style smoothly from one jump to the next
     press: 0, lastClimb: 0,  // how hard the snow is pushing up, like on the curve of a jump
     aloft: 0, airTime: 0, wobble: 0, style: 0.4,  // style is a little different on every jump
     twist: 0, twistRate: 0,  // how far the shoulders turn ahead of the board in a spin
@@ -1011,6 +1013,15 @@ function stayBesideRails(rider, beforeX, beforeZ, dt) {
   }
 }
 
+// Moves part of the body towards a goal. It speeds up gently, slows down gently and doesn't
+// overshoot. A bigger weight gets there sooner.
+function flow(rider, name, goal, weight, dt) {
+  const goalName = `${name}Goal`, rateName = `${name}Rate`;
+  rider[goalName] = ease(rider[goalName], goal, weight * 1.4, dt);
+  rider[rateName] = settle(rider[name], rider[rateName], rider[goalName], weight, dt);
+  rider[name] += rider[rateName] * dt;
+}
+
 // Keeps the body loose. The knees, arms and shoulders move because of what's happening, and
 // they have some weight, so they flow from one position to the next without shaking.
 function loosenUp(rider, dt) {
@@ -1052,16 +1063,10 @@ function loosenUp(rider, dt) {
     arms = 0.12 + steering * 0.45 + rider.skid * 0.55 - rider.press * 0.012 + wave(1.1) * 0.08;
     sway = -rider.turn * 0.75 + wave(0.8) * 0.14;
   }
-  // Ease towards the goal first, then settle there without overshooting.
-  const flow = (name, goal, weight) => {
-    const goalName = `${name}Goal`, rateName = `${name}Rate`;
-    rider[goalName] = ease(rider[goalName], goal, weight * 1.4, dt);
-    rider[rateName] = settle(rider[name], rider[rateName], rider[goalName], weight, dt);
-    rider[name] += rider[rateName] * dt;
-  };
-  flow('bend', bend + rider.squash * 0.6, 12);
-  flow('arms', arms, 7.5);
-  flow('sway', sway, 6.5);
+  rider.flair = ease(rider.flair, rider.style, 5, dt);
+  flow(rider, 'bend', bend + rider.squash * 0.6, 12, dt);
+  flow(rider, 'arms', arms, 7.5, dt);
+  flow(rider, 'sway', sway, 6.5, dt);
 }
 
 // None of this changes where you go, only how the rider looks.
@@ -1077,8 +1082,8 @@ function updateLooks(rider, keys, dt) {
   rider.squash = ease(rider.squash, 0, 5, dt);
   loosenUp(rider, dt);
   const grab = rider.mode === 'air' ? rider.grab : '';
-  rider.backReach = ease(rider.backReach, grab && grab !== 'Melon' ? 1 : 0, 11, dt);
-  rider.frontReach = ease(rider.frontReach, grab && grab !== 'Indy' ? 1 : 0, 11, dt);
+  flow(rider, 'backReach', grab && grab !== 'Melon' ? 1 : 0, 13, dt);
+  flow(rider, 'frontReach', grab && grab !== 'Indy' ? 1 : 0, 13, dt);
 
   // Riding backwards: the rider looks over the other shoulder.
   if (onSnow || onRail) {
@@ -1271,7 +1276,7 @@ function addRider(THREE, scene) {
     hips.rotation.x = torso.turning.rotation.x * 0.85;
     const tipY = -Math.sin(hips.rotation.x), tipZ = Math.cos(hips.rotation.x);
     const back = tipY * 0.13;  // and they slide out the other way to keep his balance
-    hips.position.set(-0.07 + Math.abs(back) * 0.5, 0.985 - Math.abs(back) * 0.35, back);
+    hips.position.set(-0.07 + back * back * 4.4, 0.985 - back * back * 3, back);
     for (const { z, shin, thigh } of legs) {
       ankle.set(-0.03, 0.36, z);
       hip.set(hips.position.x, hips.position.y - 0.025 + z * 0.3 * tipY, back + z * 0.3 * tipZ).applyEuler(upper.rotation).add(upper.position);
@@ -1321,7 +1326,7 @@ function addRider(THREE, scene) {
     // Grabbing: pull the board up, crouch, and fold over towards the hand that's reaching.
     const back = rider.backReach, front = rider.frontReach, grabbing = Math.max(back, front);
     const onlyFront = front * (1 - back), free = 1 - grabbing;
-    const bend = Math.max(0, Math.min(1, rider.bend)), shifty = rider.style * rider.aloft * bend * (1 - tight * 0.6) * (1 - grabbing * 0.3);
+    const bend = Math.max(0, Math.min(1, rider.bend)), shifty = rider.flair * rider.aloft * bend * (1 - tight * 0.6) * (1 - grabbing * 0.3);
     torso.turning.rotation.set(
       -onlyFront * 1.05 + rider.sway * 0.4 * (1 - grabbing * 0.5),
       -rider.twist * 0.55 * (1 - grabbing * 0.6) - shifty * 0.5,
@@ -1329,7 +1334,7 @@ function addRider(THREE, scene) {
     );
     frontArm.turning.rotation.set(rider.arms * 0.8 - rider.sway * 0.35, -tight * 0.75 - bend * 0.25, 0);
     backArm.turning.rotation.set(-rider.arms * 0.95 - rider.sway * 0.35, tight * 0.75 + bend * 0.25, 0);
-    lean.position.y = -1 + Math.max(grabbing, bend * rider.aloft) * 0.3;
+    lean.position.y = -1 + (grabbing + bend * rider.aloft * free) * 0.3;
     lean.rotation.x = -rider.sway * 0.18 * rider.aloft;  // the board tips a little in the air too
     flipper.rotation.z = -rider.twist * 0.2;
     head.rotation.y = -rider.look * 2 - rider.twist * 0.45;
@@ -1337,7 +1342,7 @@ function addRider(THREE, scene) {
     flipper.position.y = 1 - rider.fallen * 0.72;
     lean.rotation.z = -rider.turn * 0.45 * Math.max(-1, Math.min(1, rider.speed / 12));
     lean.rotation.y = -rider.skid * 1.2 - rider.spin + shifty * 0.45;
-    const down = Math.max(rider.tuck * 0.22, rider.squash * 0.4, tight * 0.2, grabbing * 0.53, bend * 0.46);
+    const down = Math.max(rider.tuck * 0.22, rider.squash * 0.4, tight * 0.2, bend * 0.46) * free + grabbing * 0.53;
     upper.position.y = 0.11 - down;  // longer legs lift him up a little
     upper.rotation.x = -rider.tuck * 0.25;
     bendLegs();
