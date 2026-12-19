@@ -1164,20 +1164,22 @@ function addRider(THREE, scene) {
     return mesh;
   };
   // The board points forward (negative z). The body faces sideways, like a real rider.
-  const legs = [];
+  const legs = [], LEG = 0.415;  // how long each half of a leg is
   const board = limb(lean, deck, 0.2, [0, 0, 0.82], [0, 0, -0.82]);
   board.scale.z = 0.14;
   board.position.y = 0.06;
   for (const z of [-0.36, 0.36]) {
-    limb(lean, boots, 0.105, [-0.08, 0.17, z], [0.12, 0.165, z], 0.095);
-    limb(lean, boots, 0.11, [-0.04, 0.2, z], [-0.02, 0.36, z]);
+    limb(lean, boots, 0.1, [-0.08, 0.17, z], [0.13, 0.16, z], 0.088);
+    limb(lean, boots, 0.1, [-0.04, 0.2, z], [-0.03, 0.34, z]);
+    // Both halves are the same width at the knee, so it stays round however far it bends.
     legs.push({
       z,
-      shin: limb(lean, pants, 0.158, [-0.02, 0.4, z], [0.14, 0.7, z * 0.85], 0.145),  // baggy at the bottom
-      thigh: limb(upper, pants, 0.145, [0.14, 0.7, z * 0.85], [-0.08, 1.02, z * 0.35], 0.165),
+      shin: limb(lean, pants, 0.126, [0, 0, 0], [0, LEG, 0], 0.112),
+      thigh: limb(lean, pants, 0.112, [0, 0, 0], [0, LEG, 0], 0.118),
     });
   }
-  ball(upper, pants, 0.2, -0.08, 1.03, 0).scale.set(0.98, 0.85, 1.15);  // hips
+  const hips = ball(upper, pants, 0.19, -0.07, 0.985, 0);
+  hips.scale.set(0.92, 0.8, 1.14);
   // The top half turns at the hips, and each arm turns at its shoulder.
   const joint = (parent, x, y, z) => {
     const turning = new THREE.Group(), parts = new THREE.Group();
@@ -1194,27 +1196,30 @@ function addRider(THREE, scene) {
   coat.position.set(-0.055, 0, 0);
   coat.rotation.z = -0.05;
   torso.parts.add(coat);
-  rounded(coat, jacket, [[0.22, 0.9], [0.272, 0.94], [0.278, 1.06], [0.268, 1.22], [0.272, 1.38], [0.26, 1.5], [0.2, 1.6], [0.11, 1.67], [0, 1.69]], 0.84);
-  rounded(coat, trim, [[0.22, 0.885], [0.277, 0.9], [0.281, 0.94], [0.28, 0.975], [0.24, 0.985]], 0.84);
-  rounded(coat, panel, [[0.24, 1.27], [0.2735, 1.275], [0.2755, 1.335], [0.2775, 1.395], [0.24, 1.4]], 0.845);
-  const hood = ball(coat, jacket, 0.165, -0.15, 1.6, 0);
+  rounded(coat, jacket, [[0, 0.93], [0.14, 0.935], [0.235, 0.965], [0.256, 1.02], [0.257, 1.1], [0.25, 1.2], [0.26, 1.36], [0.25, 1.48], [0.19, 1.58], [0.1, 1.64], [0, 1.66]], 0.84);
+  rounded(coat, trim, [[0.19, 0.945], [0.24, 0.96], [0.26, 0.995], [0.263, 1.03], [0.22, 1.045]], 0.84);
+  rounded(coat, panel, [[0.22, 1.27], [0.2585, 1.275], [0.263, 1.33], [0.265, 1.385], [0.22, 1.39]], 0.845);
+  const hood = ball(coat, jacket, 0.145, -0.14, 1.57, 0);
   hood.scale.set(0.72, 0.8, 1.15);
-  ball(coat, trim, 0.125, -0.105, 1.66, 0).scale.set(0.8, 0.6, 1.15);
+  ball(coat, trim, 0.108, -0.1, 1.622, 0).scale.set(0.8, 0.6, 1.15);
   // Each arm bends at the elbow.
   for (const [arm, shoulder, elbow, wrist, palm] of [
     [frontArm, [0.0, 1.52, -0.18], [0.04, 1.38, -0.5], [0.18, 1.3, -0.74], [0.22, 1.28, -0.84]],
     [backArm, [0.0, 1.52, 0.16], [0.0, 1.38, 0.46], [0.15, 1.32, 0.69], [0.19, 1.3, 0.78]],
   ]) {
-    limb(arm.parts, jacket, 0.122, shoulder, elbow, 0.104);
-    limb(arm.parts, jacket, 0.104, elbow, wrist, 0.092);
+    limb(arm.parts, jacket, 0.112, shoulder, elbow, 0.092);
+    limb(arm.parts, jacket, 0.092, elbow, wrist, 0.08);
     const mix = (t) => wrist.map((value, i) => value + (palm[i] - value) * t);
-    limb(arm.parts, trim, 0.096, mix(-0.2), mix(0.1));  // cuff
-    limb(arm.parts, glove, 0.078, mix(0.45), mix(1.1), 0.086);
+    limb(arm.parts, trim, 0.085, mix(-0.2), mix(0.1));  // cuff
+    limb(arm.parts, glove, 0.068, mix(0.45), mix(1.1), 0.076);
   }
 
-  limb(torso.parts, scarf, 0.105, [-0.02, 1.64, -0.01], [0.02, 1.76, -0.03], 0.1);  // neck warmer
+  limb(torso.parts, scarf, 0.088, [-0.02, 1.64, -0.01], [0.02, 1.76, -0.03], 0.1);  // neck warmer
   const head = new THREE.Group();
-  head.position.set(0.05, 0, -0.05);
+  // A smaller head, shrunk towards the neck so it stays in place.
+  const HEAD = 0.82;
+  head.scale.setScalar(HEAD);
+  head.position.set(0.04, 1.72 * (1 - HEAD), -0.04);
   torso.parts.add(head);
   // Part of a ball around the head. The face looks this way, and turn and tall are angles.
   const FACE = 4.15;
@@ -1253,17 +1258,31 @@ function addRider(THREE, scene) {
   // Moves a limb so it goes between two new ends.
   const UP = new THREE.Vector3(0, 1, 0), start = new THREE.Vector3(), end = new THREE.Vector3();
   const stretch = (mesh, from, to) => {
-    start.set(...from);
-    end.set(...to);
+    start.copy(from);
+    end.copy(to);
     mesh.position.copy(start).add(end).multiplyScalar(0.5);
     mesh.quaternion.setFromUnitVectors(UP, end.sub(start).normalize());
   };
-  // Bends both knees. down is how far the hips have dropped.
-  const bendKnees = (amount, down) => {
+  // Bends both legs to fit between the boots and the hips. Each half keeps its length, so
+  // the knees move forward as the hips drop, like real ones.
+  const ankle = new THREE.Vector3(), hip = new THREE.Vector3(), knee = new THREE.Vector3();
+  const bendLegs = () => {
+    // The hips tip partly along with the body, so the jacket and pants stay lined up.
+    hips.rotation.x = torso.turning.rotation.x * 0.85;
+    const tipY = -Math.sin(hips.rotation.x), tipZ = Math.cos(hips.rotation.x);
+    const back = tipY * 0.13;  // and they slide out the other way to keep his balance
+    hips.position.set(-0.07 + Math.abs(back) * 0.5, 0.985 - Math.abs(back) * 0.35, back);
     for (const { z, shin, thigh } of legs) {
-      const kneeX = 0.14 + 0.14 * amount, kneeY = 0.7 - 0.14 * amount;
-      stretch(shin, [-0.02, 0.4, z], [kneeX, kneeY, z * 0.85]);
-      stretch(thigh, [kneeX, kneeY + down, z * 0.85], [-0.08, 1.02, z * 0.35]);
+      ankle.set(-0.03, 0.36, z);
+      hip.set(hips.position.x, hips.position.y - 0.025 + z * 0.3 * tipY, back + z * 0.3 * tipZ).applyEuler(upper.rotation).add(upper.position);
+      const way = end.copy(hip).sub(ankle), far = Math.min(way.length(), LEG * 1.999);
+      way.normalize();
+      const out = Math.sqrt(LEG * LEG - far * far / 4);
+      knee.set(1, 0, Math.sign(z) * 0.12);  // forward, and a little apart
+      knee.addScaledVector(way, -knee.dot(way)).normalize().multiplyScalar(out);
+      knee.add(ankle).addScaledVector(way, far / 2);
+      stretch(shin, ankle, knee);
+      stretch(thigh, knee, hip);
     }
   };
   // Swings an arm so its hand touches a spot on the board.
@@ -1318,10 +1337,10 @@ function addRider(THREE, scene) {
     flipper.position.y = 1 - rider.fallen * 0.72;
     lean.rotation.z = -rider.turn * 0.45 * Math.max(-1, Math.min(1, rider.speed / 12));
     lean.rotation.y = -rider.skid * 1.2 - rider.spin + shifty * 0.45;
-    const down = Math.max(rider.tuck * 0.22, rider.squash * 0.4, tight * 0.2, grabbing * 0.42, bend * 0.42);
-    upper.position.y = -down;
+    const down = Math.max(rider.tuck * 0.22, rider.squash * 0.4, tight * 0.2, grabbing * 0.53, bend * 0.46);
+    upper.position.y = 0.11 - down;  // longer legs lift him up a little
     upper.rotation.x = -rider.tuck * 0.25;
-    bendKnees(down / 0.42, down);
+    bendLegs();
     root.updateWorldMatrix(true, true);
     reachFor(frontArm, [0.22, 1.28, -0.84], [-0.2, 0.1, -0.14], front);
     reachFor(backArm, [0.19, 1.3, 0.78], [0.2, 0.1, 0.06], back);
